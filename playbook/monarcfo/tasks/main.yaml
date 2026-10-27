@@ -316,3 +316,16 @@
   loop_control:
     label: "{{ item.key }}"
   become: True
+
+- name: generate client Doctrine proxies
+  command: php bin/console monarc:doctrine:generate-proxies
+  args:
+    chdir: /var/lib/monarc/fo
+  environment:
+    APP_DIR: /var/lib/monarc/fo
+    APP_CONF_DIR: "/var/www/{{ item.value.name }}"
+  become: True
+  become_user: www-data
+  loop: "{{ clients | dict2items }}"
+  loop_control:
+    label: "{{ item.key }}"

@@ -155,6 +155,13 @@
   register: _phinx_migrate
   changed_when: "{{ 'migrating' in _phinx_migrate.stdout }}"
 
+- name: generate Doctrine proxies
+  command: php vendor/monarc/backoffice/bin/console monarc:doctrine:generate-proxies
+  args:
+    chdir: /var/lib/monarc/bo/MonarcAppBO/
+  become: True
+  become_user: www-data
+
 - name: create initial admin user
   shell: php ./vendor/robmorgan/phinx/bin/phinx seed:run -c ./module/Monarc/BackOffice/migrations/phinx.php
   args:
