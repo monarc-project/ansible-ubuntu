@@ -1,46 +1,89 @@
 ---
 
-- name: install php8.1 and nodejs packages
+- name: install package repository prerequisites for PHP 8.4
   apt:
-    update_cache: True
+    update_cache: true
+    pkg:
+      - software-properties-common
+    state: present
+  become: true
+
+- name: configure the PHP package repository
+  apt_repository:
+    repo: "{{ monarc_php_apt_repository }}"
+    state: present
+    update_cache: true
+  when:
+    - ansible_distribution == 'Ubuntu'
+    - monarc_php_apt_repository | length > 0
+  become: true
+
+- name: install PHP and MONARC runtime packages
+  apt:
+    update_cache: true
     pkg:
       - git
       - apache2
-      - libapache2-mod-php8.1
+      - "libapache2-mod-php{{ monarc_php_version }}"
       - mariadb-server
       - python3-pymysql
-      - php8.1
-      - php8.1-cli
-      - php8.1-bcmath
-      - php8.1-imagick
-      - php8.1-gd
-      - php8.1-intl
-      - php8.1-mbstring
-      - php8.1-mysql
-      - php8.1-xml
-      - php8.1-zip
-      - php8.1-dom
-      - php8.1-curl
+      - "php{{ monarc_php_version }}"
+      - "php{{ monarc_php_version }}-cli"
+      - "php{{ monarc_php_version }}-bcmath"
+      - "php{{ monarc_php_version }}-imagick"
+      - "php{{ monarc_php_version }}-gd"
+      - "php{{ monarc_php_version }}-intl"
+      - "php{{ monarc_php_version }}-mbstring"
+      - "php{{ monarc_php_version }}-mysql"
+      - "php{{ monarc_php_version }}-xml"
+      - "php{{ monarc_php_version }}-zip"
+      - "php{{ monarc_php_version }}-curl"
       - gettext
       - jq
       - libreoffice-writer
     state: present
-  become: True
+  become: true
 
-- find:
-    path: /etc/apache2/mods-enabled/
-    pattern: "php*.conf"
+- name: find enabled Apache PHP modules
+  find:
+    paths: /etc/apache2/mods-enabled/
+    patterns: "php*.load"
     file_type: link
-  register: _mod_php_conf_path
+  register: _enabled_mod_php_load
   tags: always
 
-- ini_file:
-    path: "/etc/php/{{ _php_version }}/apache2/php.ini"
+- name: disable Apache PHP modules other than the selected version
+  command: "a2dismod {{ item.path | basename | regex_replace('\\.load$', '') }}"
+  loop: "{{ _enabled_mod_php_load.files }}"
+  loop_control:
+    label: "{{ item.path | basename }}"
+  when: (item.path | basename | regex_replace('\\.load$', '')) != 'php' + monarc_php_version
+  register: _disabled_mod_php
+  changed_when: "'disabled' in _disabled_mod_php.stdout"
+  become: true
+  notify: restart apache
+
+- name: enable the selected Apache PHP module
+  command: "a2enmod php{{ monarc_php_version }}"
+  register: _enabled_mod_php
+  changed_when: "'Enabling module' in _enabled_mod_php.stdout"
+  become: true
+  notify: restart apache
+
+- name: configure PHP for Apache
+  ini_file:
+    path: "/etc/php/{{ monarc_php_version }}/apache2/php.ini"
     section: PHP
     option: "{{ item.key }}"
     value: "{{ item.value }}"
   loop: "{{ monarc_php_config | dict2items }}"
-  vars:
-    _php_version: "{{ _mod_php_conf_path.files[0].path | basename | splitext | first | regex_replace('^php', '') }}"
   notify: restart apache
-  become: True
+  become: true
+
+- name: verify the selected PHP 8.4 runtime meets the MONARC minimum patch level
+  command:
+    argv:
+      - "php{{ monarc_php_version }}"
+      - -r
+      - "exit(PHP_VERSION_ID >= {{ monarc_php_min_version_id }} && PHP_VERSION_ID < 80500 ? 0 : 1);"
+  changed_when: false
