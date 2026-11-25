@@ -48,7 +48,7 @@ These roles have been tested with Ansible 2.9.6 - as shipped by default with
 Ubuntu 20.04; you can use the packaged version or another more recent version
 (from pip, poetry, virtualenv, ...)
 
-The `monarcco` role installs PHP 8.4, currently requiring PHP 8.4.27 or later,
+The `monarcco` role installs the latest available PHP 8.4 patch, requiring PHP 8.4.28 or later,
 and enables its Apache module explicitly.  On Ubuntu it uses `ppa:ondrej/php`
 by default because Ubuntu 22.04 does not ship PHP 8.4.  Set
 `monarc_php_apt_repository` to an empty value only if the target already has a

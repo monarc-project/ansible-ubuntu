@@ -5,7 +5,7 @@ nodejs_version: "20.x"
 # PHP 8.4 is not provided by Ubuntu 22.04 itself. This PPA provides the
 # maintained Apache module and extensions on supported Ubuntu releases.
 monarc_php_version: "8.4"
-monarc_php_min_version_id: 80427
+monarc_php_min_version_id: 80428
 monarc_php_apt_repository: "ppa:ondrej/php"
 
 monarc_php_config:

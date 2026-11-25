@@ -18,15 +18,25 @@
     - monarc_php_apt_repository | length > 0
   become: true
 
-- name: install PHP and MONARC runtime packages
+- name: install MONARC runtime packages
   apt:
     update_cache: true
     pkg:
       - git
       - apache2
-      - "libapache2-mod-php{{ monarc_php_version }}"
       - mariadb-server
       - python3-pymysql
+      - gettext
+      - jq
+      - libreoffice-writer
+    state: present
+  become: true
+
+- name: install the latest patch of the selected PHP version
+  apt:
+    update_cache: true
+    pkg:
+      - "libapache2-mod-php{{ monarc_php_version }}"
       - "php{{ monarc_php_version }}"
       - "php{{ monarc_php_version }}-cli"
       - "php{{ monarc_php_version }}-bcmath"
@@ -38,11 +48,9 @@
       - "php{{ monarc_php_version }}-xml"
       - "php{{ monarc_php_version }}-zip"
       - "php{{ monarc_php_version }}-curl"
-      - gettext
-      - jq
-      - libreoffice-writer
-    state: present
+    state: latest
   become: true
+  notify: restart apache
 
 - name: find enabled Apache PHP modules
   find:
