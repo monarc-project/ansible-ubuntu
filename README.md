@@ -303,3 +303,8 @@ For security issues please contact us to
 
 For other issues (ideas, improvements, etc.), you can directly submit
 it to [GitHub](https://github.com/monarc-project/MonarcAppFO/issues)
+
+## License
+
+This project is licensed under the GNU Affero General Public License v3.0.
+See [LICENSE](LICENSE) for the full text.
