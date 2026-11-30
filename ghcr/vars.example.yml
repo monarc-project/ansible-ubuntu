@@ -1,0 +1,30 @@
+# Copy outside Git; encrypt the secrets file with ansible-vault.
+monarc_ghcr_project: monarc-ansible
+monarc_ghcr_directory: /opt/monarc-ansible
+
+# Select published release images. Digests are recommended; floating tags are rejected.
+monarc_ghcr_fo_image: ghcr.io/monarc-project/monarcappfo@sha256:REPLACE_WITH_DIGEST
+monarc_ghcr_bo_image: ghcr.io/monarc-project/monarcappbo@sha256:REPLACE_WITH_DIGEST
+
+monarc_ghcr_fo_domain: fo-ansible.example.com
+monarc_ghcr_bo_domain: bo-ansible.example.com
+monarc_ghcr_fo_port: 18581
+monarc_ghcr_bo_port: 18582
+monarc_ghcr_email_from: monarc@example.com
+
+# Existing certificate files on the target, obtained before deploying this pair.
+monarc_ghcr_fo_certificate: /etc/letsencrypt/live/fo-ansible.example.com/fullchain.pem
+monarc_ghcr_fo_certificate_key: /etc/letsencrypt/live/fo-ansible.example.com/privkey.pem
+monarc_ghcr_bo_certificate: /etc/letsencrypt/live/bo-ansible.example.com/fullchain.pem
+monarc_ghcr_bo_certificate_key: /etc/letsencrypt/live/bo-ansible.example.com/privkey.pem
+
+# Optional authenticated SMTP; no MailCatcher is deployed on the server.
+monarc_ghcr_smtp_host: smtp.example.com
+monarc_ghcr_smtp_port: 587
+monarc_ghcr_smtp_tls: tls
+monarc_ghcr_smtp_username: monarc@example.com
+
+# Public GHCR images need no login. For private images supply username and
+# a read:packages token in the encrypted secrets file.
+# monarc_ghcr_registry_username: your-github-user
+# monarc_ghcr_registry_token: ...

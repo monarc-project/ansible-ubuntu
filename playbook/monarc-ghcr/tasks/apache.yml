@@ -1,0 +1,35 @@
+---
+- name: Install the host reverse proxy
+  ansible.builtin.apt:
+    name: apache2
+    state: present
+
+- name: Enable Apache proxy and HTTPS modules
+  ansible.builtin.command:
+    argv: [a2enmod, proxy, proxy_http, ssl, headers]
+  register: _monarc_apache_modules
+  changed_when: "'Enabling module' in _monarc_apache_modules.stdout"
+  notify: Check MONARC Apache configuration
+
+- name: Render only the two deployment-owned virtual hosts
+  ansible.builtin.template:
+    src: apache.conf.j2
+    dest: "/etc/apache2/sites-available/{{ monarc_ghcr_project }}-{{ item }}.conf"
+    mode: '0644'
+    backup: true
+  loop: [bo, fo]
+  notify: Check MONARC Apache configuration
+
+- name: Enable only the deployment-owned virtual hosts
+  ansible.builtin.command:
+    argv: [a2ensite, "{{ monarc_ghcr_project }}-{{ item }}.conf"]
+  loop: [bo, fo]
+  register: _monarc_apache_sites
+  changed_when: "'Enabling site' in _monarc_apache_sites.stdout"
+  notify: Check MONARC Apache configuration
+
+- name: Enable Apache at boot
+  ansible.builtin.systemd_service:
+    name: apache2
+    enabled: true
+    state: started

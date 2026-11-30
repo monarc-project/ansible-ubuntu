@@ -1,0 +1,209 @@
+"""Run with Python 3 and ansible-playbook; opt into Docker runtime tests explicitly."""
+import json
+import os
+from pathlib import Path
+import secrets
+import shutil
+import subprocess
+import tempfile
+import time
+import unittest
+import urllib.request
+
+
+ROOT = Path(__file__).resolve().parents[1]
+ROLE = ROOT / 'playbook/monarc-ghcr'
+
+
+def command(*args, env=None, check=True):
+    result = subprocess.run(args, env=env, text=True, capture_output=True, timeout=300)
+    if check and result.returncode:
+        raise AssertionError(result.stdout + result.stderr)
+    return result
+
+
+class GhcrDeploymentTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.directory = Path(tempfile.mkdtemp(prefix='monarc-ghcr-test-', dir='/private/tmp' if Path('/private/tmp').exists() else None))
+        cls.environment = {**os.environ, 'ANSIBLE_CONFIG': str(ROOT / 'ghcr/ansible.cfg'),
+                           'ANSIBLE_LOCAL_TEMP': str(cls.directory / 'ansible-tmp')}
+        cls.values = {
+            'monarc_ghcr_project': 'monarc-test-' + secrets.token_hex(4),
+            'monarc_ghcr_directory': '/opt/monarc-test',
+            'monarc_ghcr_manage_apache': False,
+            'monarc_ghcr_fo_image': os.environ.get('MONARC_TEST_FO_IMAGE', 'ghcr.io/monarc-project/monarcappfo:local-test'),
+            'monarc_ghcr_bo_image': os.environ.get('MONARC_TEST_BO_IMAGE', 'ghcr.io/monarc-project/monarcappbo:local-test'),
+            'monarc_ghcr_fo_domain': 'fo.monarc.test',
+            'monarc_ghcr_bo_domain': 'bo.monarc.test',
+            'monarc_ghcr_db_admin_password': secrets.token_hex(24),
+            'monarc_ghcr_bo_db_password': secrets.token_hex(24) + "'$x",
+            'monarc_ghcr_fo_db_password': secrets.token_hex(24) + "'$x",
+            'monarc_ghcr_bo_admin_password': secrets.token_hex(24),
+            'monarc_ghcr_fo_admin_password': secrets.token_hex(24),
+            'monarc_ghcr_fo_port': 18581,
+            'monarc_ghcr_bo_port': 18582,
+            'monarc_ghcr_fo_certificate': '/tmp/test.crt',
+            'monarc_ghcr_fo_certificate_key': '/tmp/test.key',
+            'monarc_ghcr_bo_certificate': '/tmp/test.crt',
+            'monarc_ghcr_bo_certificate_key': '/tmp/test.key',
+        }
+        for name in ['config', 'scripts', 'secrets', 'backups']:
+            (cls.directory / name).mkdir()
+        for name in ['initialize.php', 'start.sh']:
+            shutil.copyfile(ROLE / 'files' / name, cls.directory / 'scripts' / name)
+        for name in ['db_admin_password', 'bo_admin_password', 'fo_admin_password']:
+            (cls.directory / 'secrets' / name).write_text(cls.values['monarc_ghcr_' + name])
+        cls.render()
+
+    @classmethod
+    def render(cls):
+        tasks = []
+        for source, target in [('compose.yml.j2', 'compose.yml'),
+                               ('bo.local.php.j2', 'config/bo.local.php'),
+                               ('fo.local.php.j2', 'config/fo.local.php')]:
+            tasks.append({'ansible.builtin.template': {
+                'src': str(ROLE / 'templates' / source),
+                'dest': str(cls.directory / target), 'mode': '0644'}})
+        for office in ['bo', 'fo']:
+            tasks.append({'ansible.builtin.template': {
+                'src': str(ROLE / 'templates/apache.conf.j2'),
+                'dest': str(cls.directory / (office + '.conf')), 'mode': '0644'},
+                'vars': {'item': office}})
+        tasks.append({'ansible.builtin.include_role': {'name': 'monarc-ghcr', 'tasks_from': 'fingerprint'}})
+        play = [{'hosts': 'localhost', 'connection': 'local', 'gather_facts': False,
+                 'vars_files': [str(ROLE / 'defaults/main.yml')],
+                 'vars': cls.values, 'tasks': tasks}]
+        path = cls.directory / 'render.json'
+        path.write_text(json.dumps(play))
+        values_path = cls.directory / 'values.json'
+        values_path.write_text(json.dumps(cls.values))
+        return command('ansible-playbook', '-i', 'localhost,', str(path), '-e', '@' + str(values_path), env=cls.environment)
+
+    def compose(self, *args, check=True):
+        return command('docker', 'compose', '--project-name', self.values['monarc_ghcr_project'],
+                       '--project-directory', str(self.directory), '-f', str(self.directory / 'compose.yml'),
+                       *args, check=check)
+
+    def test_rendered_compose_keeps_code_in_images_and_database_private(self):
+        data = json.loads(self.compose('--profile', 'initialize', 'config', '--format', 'json').stdout)
+        services = data['services']
+        self.assertNotIn('ports', services['db'])
+        for office in ['bo', 'fo']:
+            service = services[office]
+            self.assertEqual('127.0.0.1', service['ports'][0]['host_ip'])
+            self.assertFalse(service.get('secrets'))
+            self.assertNotIn('DBPASSWORD_ADMIN', service['environment'])
+            self.assertEqual('/deployment/start.sh', service['entrypoint'][1])
+            mounts = {mount['target']: mount for mount in service['volumes']}
+            self.assertEqual('volume', mounts['/var/www/html/monarc/data']['type'])
+            self.assertTrue(mounts['/var/www/html/monarc/config/autoload/local.php']['read_only'])
+            self.assertNotIn('/var/www/html/monarc', mounts)
+
+    def test_second_render_is_unchanged(self):
+        self.assertIn('changed=0', self.render().stdout)
+
+    def test_php_configuration_and_bootstrap_syntax(self):
+        for path in [self.directory / 'config/bo.local.php', self.directory / 'config/fo.local.php',
+                     ROLE / 'files/initialize.php']:
+            command('php', '-l', str(path))
+        command('bash', '-n', str(ROLE / 'files/start.sh'))
+
+    def test_preflight_accepts_pins_and_rejects_unsafe_inputs(self):
+        values = {**self.values, 'monarc_ghcr_fo_image': 'ghcr.io/monarc-project/monarcappfo:v2.14.3',
+                  'monarc_ghcr_bo_image': 'ghcr.io/monarc-project/monarcappbo@sha256:' + 'a' * 64,
+                  'ansible_facts': {'distribution': 'Ubuntu', 'distribution_version': '26.04',
+                                    'architecture': 'x86_64'}}
+        for overrides, valid in [({}, True), ({'monarc_ghcr_fo_image': 'ghcr.io/monarc-project/monarcappfo:latest'}, False),
+                                  ({'monarc_ghcr_common_database': 'bad;DROP DATABASE x'}, False),
+                                  ({'monarc_ghcr_fo_admin_password': 'admin'}, False),
+                                  ({'monarc_ghcr_db_admin_password': 'a' * 32 + '\n'}, False),
+                                  ({'monarc_ghcr_bo_port': 18581}, False)]:
+            play = [{'hosts': 'localhost', 'connection': 'local', 'gather_facts': False,
+                     'vars_files': [str(ROLE / 'defaults/main.yml')],
+                     'vars': {**values, **overrides},
+                     'tasks': [{'ansible.builtin.include_role': {'name': 'monarc-ghcr', 'tasks_from': 'validate'}}]}]
+            path = self.directory / 'preflight.json'
+            path.write_text(json.dumps(play))
+            result = command('ansible-playbook', '-i', 'localhost,', str(path), '-e', json.dumps({**values, **overrides}),
+                             env=self.environment, check=False)
+            self.assertEqual(valid, result.returncode == 0, result.stdout + result.stderr)
+
+    @unittest.skipUnless(os.environ.get('MONARC_GHCR_RUNTIME_TEST') == '1', 'Set MONARC_GHCR_RUNTIME_TEST=1 for Docker tests')
+    def test_apache_https_configuration(self):
+        command('openssl', 'req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1',
+                '-subj', '/CN=monarc.test', '-keyout', str(self.directory / 'test.key'),
+                '-out', str(self.directory / 'test.crt'))
+        args = ['docker', 'run', '--rm', '--network', 'none', '--entrypoint', 'bash']
+        for source, target in [('test.key', '/tmp/test.key'), ('test.crt', '/tmp/test.crt'),
+                               ('fo.conf', '/etc/apache2/sites-enabled/ghcr-fo.conf'),
+                               ('bo.conf', '/etc/apache2/sites-enabled/ghcr-bo.conf')]:
+            args += ['-v', str(self.directory / source) + ':' + target + ':ro']
+        args += [self.values['monarc_ghcr_bo_image'], '-ec',
+                 'a2enmod proxy proxy_http >/dev/null\napache2ctl configtest']
+        self.assertIn('Syntax OK', command(*args).stderr)
+
+    @unittest.skipUnless(os.environ.get('MONARC_GHCR_RUNTIME_TEST') == '1', 'Set MONARC_GHCR_RUNTIME_TEST=1 for Docker tests')
+    def test_fresh_install_recreation_and_upgrade_keep_users_and_data(self):
+        try:
+            self.compose('up', '-d', '--wait', '--wait-timeout', '180', 'db')
+            for office in ['bo', 'fo']:
+                self.compose('run', '--rm', '--no-deps', office + '-init')
+            self.compose('up', '-d', '--wait', '--wait-timeout', '180', 'bo', 'fo')
+            self.login_both()
+            for office in ['bo', 'fo']:
+                self.compose('exec', '-T', office, 'sh', '-c', 'echo preserved > data/runtime-test')
+            started = time.monotonic()
+            self.compose('stop', '--timeout', '5', 'bo', 'fo')
+            self.assertLess(time.monotonic() - started, 5)
+            for office in ['bo', 'fo']:
+                container = self.compose('ps', '--all', '--quiet', office).stdout.strip()
+                self.assertEqual('0', command('docker', 'inspect', '--format',
+                    '{{.State.ExitCode}}', container).stdout.strip())
+            self.compose('run', '--rm', '--no-deps', 'bo-init', 'backup')
+            self.assertTrue(list((self.directory / 'backups').glob('*/COMPLETE')))
+            # Even if initial password variables change, an upgrade must not reseed or reset users.
+            for office in ['bo', 'fo']:
+                (self.directory / 'secrets' / (office + '_admin_password')).write_text(secrets.token_hex(24))
+                self.compose('run', '--rm', '--no-deps', office + '-init')
+            self.compose('up', '-d', '--force-recreate', '--wait', '--wait-timeout', '180', 'bo', 'fo')
+            self.login_both()
+            for office in ['bo', 'fo']:
+                self.assertEqual('preserved', self.compose('exec', '-T', office, 'cat', 'data/runtime-test').stdout.strip())
+            probe = '''$c=require 'config/autoload/local.php';$p=$c['doctrine']['connection']['orm_default']['params'];
+                $db=new PDO('mysql:host=db;dbname='.$p['dbname'],$p['user'],$p['password']);
+                $db->query('SELECT COUNT(*) FROM phinxlog');
+                try{$db->exec('CREATE TABLE denied_probe (id INT)');exit(1);}catch(PDOException $e){exit($e->getCode()==='42000'?0:2);}'''
+            self.compose('exec', '-T', 'fo', 'php', '-r', probe)
+        finally:
+            self.compose('--profile', 'initialize', 'down', '--volumes', check=False)
+
+    def login_both(self):
+        for office in ['bo', 'fo']:
+            self.assertEqual('apache2', self.compose('exec', '-T', office,
+                'cat', '/proc/1/comm').stdout.strip())
+            self.compose('exec', '-T', '--user', 'www-data', office, 'sh', '-ec',
+                'test ! -w public/index.php && test ! -w vendor/autoload.php '
+                '&& test -w data && test -w public/captcha')
+            base_url = 'http://127.0.0.1:' + str(self.values['monarc_ghcr_' + office + '_port'])
+            # Filtered release contexts must preserve bundles and flag symlink targets.
+            for path, content_type in [('/js/angular-common-libs.js', 'javascript'),
+                                       ('/css/angular-common-libs.css', 'text/css'),
+                                       ('/js/translations.js', 'javascript'),
+                                       ('/flags/4x3/lu.svg', 'image/svg+xml')]:
+                with urllib.request.urlopen(base_url + path) as asset:
+                    self.assertEqual(200, asset.status)
+                    self.assertIn(content_type, asset.headers['Content-Type'])
+                    self.assertTrue(asset.read(1))
+            payload = json.dumps({'login': 'admin@admin.localhost',
+                                  'password': self.values['monarc_ghcr_' + office + '_admin_password']}).encode()
+            request = urllib.request.Request(base_url + '/auth',
+                                             data=payload, headers={'Content-Type': 'application/json'})
+            with urllib.request.urlopen(request) as response:
+                self.assertEqual(200, response.status)
+                body = json.load(response)
+                self.assertTrue(body.get('token') or body.get('access_token'), 'Authentication token missing')
+
+
+if __name__ == '__main__':
+    unittest.main(verbosity=2)

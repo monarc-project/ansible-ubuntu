@@ -1,0 +1,39 @@
+<?php
+// Managed by the GHCR deployment playbook. Values are serialized without PHP interpolation.
+$config = require __DIR__ . '/local.php.dist';
+$user = base64_decode('{{ (monarc_ghcr_bo_user if office == "bo" else monarc_ghcr_fo_user) | b64encode }}');
+$password = base64_decode('{{ (monarc_ghcr_bo_db_password if office == "bo" else monarc_ghcr_fo_db_password) | b64encode }}');
+foreach (['orm_default', 'orm_cli'] as $connection) {
+    $config['doctrine']['connection'][$connection]['params'] = array_replace(
+        $config['doctrine']['connection'][$connection]['params'],
+        ['host' => 'db', 'port' => 3306, 'user' => $user, 'password' => $password]
+    );
+}
+$config['doctrine']['connection']['orm_default']['params']['dbname'] = '{{ monarc_ghcr_common_database }}';
+$config['doctrine']['connection']['orm_cli']['params']['dbname'] = '{{ monarc_ghcr_bo_database if office == "bo" else monarc_ghcr_fo_database }}';
+$config['publicHost'] = 'https://{{ monarc_ghcr_bo_domain if office == "bo" else monarc_ghcr_fo_domain }}';
+$config['instanceName'] = '{{ monarc_ghcr_bo_domain if office == "bo" else monarc_ghcr_fo_domain }}';
+$config['email']['from'] = base64_decode('{{ monarc_ghcr_email_from | b64encode }}');
+$config['checkVersion'] = false;
+{% if office == 'fo' %}
+$config['import']['uploadFolder'] = '/var/www/html/monarc/data/import/files';
+$config['import']['isBackgroundProcessActive'] = false;
+{% endif %}
+{% if monarc_ghcr_smtp_host | length > 0 %}
+$config['smtpOptions'] = [
+    'name' => $config['instanceName'],
+    'host' => base64_decode('{{ monarc_ghcr_smtp_host | b64encode }}'),
+    'port' => {{ monarc_ghcr_smtp_port | int }},
+{% if monarc_ghcr_smtp_username | length > 0 %}
+    'connection_class' => 'login',
+    'connection_config' => [
+        'username' => base64_decode('{{ monarc_ghcr_smtp_username | b64encode }}'),
+        'password' => base64_decode('{{ monarc_ghcr_smtp_password | b64encode }}'),
+        'ssl' => base64_decode('{{ monarc_ghcr_smtp_tls | b64encode }}'),
+    ],
+{% else %}
+    'connection_config' => ['ssl' => base64_decode('{{ monarc_ghcr_smtp_tls | b64encode }}')],
+{% endif %}
+];
+{% endif %}
+return $config;

@@ -13,3 +13,5 @@ monarc_php_config:
   post_max_size: 200M
   max_execution_time: 520
   memory_limit: 4096M
+  # Keep Apache MemoryDenyWriteExecute hardening compatible with PCRE.
+  pcre.jit: 0

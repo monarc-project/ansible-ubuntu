@@ -1,0 +1,7 @@
+---
+- name: Deploy a linked MONARC pair from prepared GHCR images
+  hosts: monarc_ghcr
+  become: true
+  serial: 1
+  roles:
+    - role: monarc-ghcr

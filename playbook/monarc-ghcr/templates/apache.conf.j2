@@ -1,0 +1,19 @@
+{% set domain = monarc_ghcr_bo_domain if item == 'bo' else monarc_ghcr_fo_domain %}
+<VirtualHost *:80>
+    ServerName {{ domain }}
+    Redirect permanent / https://{{ domain }}/
+</VirtualHost>
+<VirtualHost *:443>
+    ServerName {{ domain }}
+    SSLEngine on
+    SSLCertificateFile {{ monarc_ghcr_bo_certificate if item == 'bo' else monarc_ghcr_fo_certificate }}
+    SSLCertificateKeyFile {{ monarc_ghcr_bo_certificate_key if item == 'bo' else monarc_ghcr_fo_certificate_key }}
+    ProxyPreserveHost On
+    ProxyRequests Off
+    RequestHeader set X-Forwarded-Proto "https"
+    ProxyPass / http://127.0.0.1:{{ monarc_ghcr_bo_port if item == 'bo' else monarc_ghcr_fo_port }}/ connectiontimeout=5 timeout=520
+    ProxyPassReverse / http://127.0.0.1:{{ monarc_ghcr_bo_port if item == 'bo' else monarc_ghcr_fo_port }}/
+    Header always set Strict-Transport-Security "max-age=31536000"
+    ErrorLog ${APACHE_LOG_DIR}/{{ monarc_ghcr_project }}-{{ item }}-error.log
+    CustomLog ${APACHE_LOG_DIR}/{{ monarc_ghcr_project }}-{{ item }}-access.log combined
+</VirtualHost>

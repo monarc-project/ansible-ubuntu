@@ -1,5 +1,10 @@
 # Ansible playbook for MONARC deployement
 
+For prepared FrontOffice/BackOffice GHCR images on Ubuntu 26.04 or 24.04, use the
+separate [GHCR deployment playbook](ghcr/README.md). It supports a linked pair
+alongside existing manual installations. The host installation roles below use
+the older deployment layout.
+
 This playbook is used to deploy the whole MONARC architecture in accordance to
 the figure below.
 
