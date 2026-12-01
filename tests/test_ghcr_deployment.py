@@ -32,6 +32,7 @@ class GhcrDeploymentTest(unittest.TestCase):
         cls.values = {
             'monarc_ghcr_project': 'monarc-test-' + secrets.token_hex(4),
             'monarc_ghcr_directory': '/opt/monarc-test',
+            'monarc_ghcr_backup_directory': str(cls.directory / 'backups'),
             'monarc_ghcr_manage_apache': False,
             'monarc_ghcr_fo_image': os.environ.get('MONARC_TEST_FO_IMAGE', 'ghcr.io/monarc-project/monarcappfo:local-test'),
             'monarc_ghcr_bo_image': os.environ.get('MONARC_TEST_BO_IMAGE', 'ghcr.io/monarc-project/monarcappbo:local-test'),
@@ -112,6 +113,7 @@ class GhcrDeploymentTest(unittest.TestCase):
 
     def test_preflight_accepts_pins_and_rejects_unsafe_inputs(self):
         values = {**self.values, 'monarc_ghcr_fo_image': 'ghcr.io/monarc-project/monarcappfo:v2.14.3',
+                  'monarc_ghcr_backup_directory': '/opt/monarc-test/backups',
                   'monarc_ghcr_bo_image': 'ghcr.io/monarc-project/monarcappbo@sha256:' + 'a' * 64,
                   'ansible_facts': {'distribution': 'Ubuntu', 'distribution_version': '26.04',
                                     'architecture': 'x86_64'}}

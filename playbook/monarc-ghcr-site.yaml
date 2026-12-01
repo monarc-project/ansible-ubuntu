@@ -1,0 +1,7 @@
+---
+- name: Deploy formation and stage behind the Apache reverse proxy
+  hosts: monarc_ghcr
+  become: true
+  serial: 1
+  roles:
+    - role: monarc-ghcr-site

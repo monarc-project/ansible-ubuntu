@@ -3,6 +3,15 @@ monarc_ghcr_project: monarc-ansible
 monarc_ghcr_directory: /opt/monarc-ansible
 monarc_ghcr_install_docker: true
 monarc_ghcr_manage_apache: true
+monarc_ghcr_phase: deploy
+monarc_ghcr_initialization_mode: fresh
+monarc_ghcr_bo_path: ''
+monarc_ghcr_proxy_network: ''
+monarc_ghcr_data_directory: ''
+monarc_ghcr_backup_directory: "{{ monarc_ghcr_directory }}/backups"
+monarc_ghcr_http_proxy: ''
+monarc_ghcr_https_proxy: ''
+monarc_ghcr_no_proxy: localhost,127.0.0.1,::1,db
 monarc_ghcr_database_image: mariadb:10.11
 monarc_ghcr_common_database: ansible_common
 monarc_ghcr_bo_database: ansible_master

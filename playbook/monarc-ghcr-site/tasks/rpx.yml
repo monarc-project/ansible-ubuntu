@@ -1,0 +1,98 @@
+---
+- name: Create reverse proxy configuration and certificate directories
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    mode: "{{ item.mode }}"
+  loop:
+    - {path: "{{ monarc_site_directory }}/rpx", mode: '0755'}
+    - {path: "{{ monarc_site_directory }}/rpx/apache", mode: '0755'}
+    - {path: "{{ monarc_site_data_directory }}/rpx/certificates", mode: '0700'}
+    - {path: "{{ monarc_site_data_directory }}/rpx/acme", mode: '0755'}
+
+- name: Render reverse proxy Compose configuration
+  ansible.builtin.template:
+    src: docker-compose.yml.j2
+    dest: "{{ monarc_site_directory }}/rpx/docker-compose.yml"
+    mode: '0600'
+  no_log: true
+  diff: false
+
+- name: Render Apache configuration with an HTTP certificate challenge endpoint
+  ansible.builtin.template:
+    src: httpd.conf.j2
+    dest: "{{ monarc_site_directory }}/rpx/apache/httpd.conf"
+    mode: '0644'
+  register: _monarc_rpx_http
+
+- name: Pull reverse proxy and certificate client images
+  ansible.builtin.command:
+    argv: "{{ monarc_site_rpx_compose + ['--profile', 'certificates', 'pull'] }}"
+  changed_when: false
+
+- name: Validate Apache configuration before starting the reverse proxy
+  ansible.builtin.command:
+    argv: "{{ monarc_site_rpx_compose + ['run', '--rm', '--no-deps', 'rpx', 'httpd', '-t', '-f', '/usr/local/apache2/conf/monarc/httpd.conf'] }}"
+  changed_when: false
+
+- name: Start Apache to serve certificate challenges
+  ansible.builtin.command:
+    argv: "{{ monarc_site_rpx_compose + ['up', '-d', '--wait', 'rpx'] }}"
+  register: _monarc_rpx_up
+  changed_when: "'Started' in _monarc_rpx_up.stderr or 'Created' in _monarc_rpx_up.stderr or 'Recreated' in _monarc_rpx_up.stderr"
+
+- name: Activate changed HTTP challenge hosts before certificate requests
+  ansible.builtin.command:
+    argv: "{{ monarc_site_rpx_compose + ['exec', '-T', 'rpx', 'httpd', '-k', 'graceful', '-f', '/usr/local/apache2/conf/monarc/httpd.conf'] }}"
+  when: _monarc_rpx_http.changed
+  changed_when: true
+
+- name: Obtain or retain each domain certificate
+  ansible.builtin.command:
+    argv: "{{ monarc_site_rpx_compose + ['run', '--rm', 'certbot', 'certonly', '--webroot', '--webroot-path=/var/www/acme', '--non-interactive', '--agree-tos', '--email', monarc_site_email, '--cert-name', item.domain, '--domain', item.domain, '--keep-until-expiring'] }}"
+  loop: "{{ monarc_site_pairs }}"
+  loop_control:
+    label: "{{ item.domain }}"
+  changed_when: false
+
+- name: Render HTTPS routing after certificate issuance succeeds
+  ansible.builtin.template:
+    src: https.conf.j2
+    dest: "{{ monarc_site_directory }}/rpx/apache/https.conf"
+    mode: '0644'
+  register: _monarc_rpx_https
+
+- name: Validate the complete HTTPS configuration
+  ansible.builtin.command:
+    argv: "{{ monarc_site_rpx_compose + ['exec', '-T', 'rpx', 'httpd', '-t', '-f', '/usr/local/apache2/conf/monarc/httpd.conf'] }}"
+  changed_when: false
+
+- name: Activate routing and any renewed certificates
+  ansible.builtin.command:
+    argv: "{{ monarc_site_rpx_compose + ['exec', '-T', 'rpx', 'httpd', '-k', 'graceful', '-f', '/usr/local/apache2/conf/monarc/httpd.conf'] }}"
+  changed_when: _monarc_rpx_http.changed or _monarc_rpx_https.changed
+
+- name: Install certificate renewal job and timer
+  ansible.builtin.template:
+    src: "{{ item.src }}"
+    dest: "{{ item.dest }}"
+    mode: "{{ item.mode }}"
+  loop:
+    - {src: renew.sh.j2, dest: /usr/local/sbin/monarc-ghcr-renew, mode: '0700'}
+    - {src: renew.service.j2, dest: /etc/systemd/system/monarc-ghcr-renew.service, mode: '0644'}
+    - {src: renew.timer.j2, dest: /etc/systemd/system/monarc-ghcr-renew.timer, mode: '0644'}
+
+- name: Enable automatic certificate renewal
+  ansible.builtin.systemd_service:
+    name: monarc-ghcr-renew.timer
+    daemon_reload: true
+    enabled: true
+    state: started
+
+- name: Check FO and BO through HTTPS on this server
+  ansible.builtin.command:
+    argv: [curl, --fail, --silent, --show-error, --noproxy, '*', --resolve, "{{ item.0.domain }}:443:127.0.0.1", --output, /dev/null, "https://{{ item.0.domain }}{{ item.1 }}"]
+  loop: "{{ monarc_site_pairs | product(['/', '/bo/']) | list }}"
+  loop_control:
+    label: "{{ item.0.domain }}{{ item.1 }}"
+  changed_when: false

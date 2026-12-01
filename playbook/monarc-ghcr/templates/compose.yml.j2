@@ -5,6 +5,11 @@ x-application: &application
   environment:
     APP_ENV: production
     APP_DIR: /var/www/html/monarc
+{% if monarc_ghcr_https_proxy | length > 0 %}
+    http_proxy: {{ monarc_ghcr_http_proxy | to_json }}
+    https_proxy: {{ monarc_ghcr_https_proxy | to_json }}
+    no_proxy: {{ monarc_ghcr_no_proxy | to_json }}
+{% endif %}
   entrypoint: [/bin/bash, /deployment/start.sh]
   healthcheck:
     test: [CMD, curl, --fail, --silent, 'http://127.0.0.1/']
@@ -16,6 +21,7 @@ x-application: &application
     driver: local
 
 services:
+{% if 'bo' in (selected_offices | default(['bo', 'fo'])) %}
   db:
     image: {{ monarc_ghcr_database_image | to_json }}
     restart: unless-stopped
@@ -23,7 +29,11 @@ services:
       MARIADB_ROOT_PASSWORD_FILE: /run/secrets/db_admin_password
     secrets: [db_admin_password]
     volumes:
+{% if monarc_ghcr_data_directory %}
+      - {{ (monarc_ghcr_data_directory | dirname) ~ '/database/' ~ (monarc_ghcr_data_directory | basename) }}:/var/lib/mysql
+{% else %}
       - database:/var/lib/mysql
+{% endif %}
     healthcheck:
       test: [CMD, healthcheck.sh, --connect, --innodb_initialized]
       interval: 5s
@@ -31,16 +41,29 @@ services:
       retries: 30
     logging:
       driver: local
+{% endif %}
 
-{% for office in ['bo', 'fo'] %}
+{% for office in selected_offices | default(['bo', 'fo']) %}
   {{ office }}:
     <<: *application
     image: {{ (monarc_ghcr_bo_image if office == 'bo' else monarc_ghcr_fo_image) | to_json }}
+{% if monarc_ghcr_proxy_network %}
+    networks:
+      default:
+      proxy:
+        aliases: [{{ monarc_ghcr_project }}-{{ office }}]
+{% else %}
     ports:
       - "127.0.0.1:{{ monarc_ghcr_bo_port if office == 'bo' else monarc_ghcr_fo_port }}:80"
+{% endif %}
     volumes:
+{% if monarc_ghcr_data_directory %}
+      - {{ monarc_ghcr_data_directory }}-{{ office }}/data:/var/www/html/monarc/data
+      - {{ monarc_ghcr_data_directory }}-{{ office }}/captcha:/var/www/html/monarc/public/captcha
+{% else %}
       - {{ office }}_data:/var/www/html/monarc/data
       - {{ office }}_captcha:/var/www/html/monarc/public/captcha
+{% endif %}
       - ./config/{{ office }}.local.php:/var/www/html/monarc/config/autoload/local.php:ro
       - ./scripts:/deployment:ro
     depends_on:
@@ -59,26 +82,53 @@ services:
       MONARC_COMMON_DATABASE: {{ monarc_ghcr_common_database }}
       MONARC_BO_DATABASE: {{ monarc_ghcr_bo_database }}
       MONARC_FO_DATABASE: {{ monarc_ghcr_fo_database }}
+      MONARC_INITIALIZATION_MODE: {{ monarc_ghcr_initialization_mode }}
     volumes:
+{% if monarc_ghcr_data_directory %}
+      - {{ monarc_ghcr_data_directory }}-{{ office }}/data:/var/www/html/monarc/data
+{% else %}
       - {{ office }}_data:/var/www/html/monarc/data
+{% endif %}
       - ./config/{{ office }}.local.php:/var/www/html/monarc/config/autoload/local.php:ro
       - ./scripts:/deployment:ro
-      - ./backups:/backups
+      - {{ monarc_ghcr_backup_directory }}:/backups
+{% if monarc_ghcr_data_directory %}
+      - {{ monarc_ghcr_data_directory }}-bo/data:/backup-source/bo:ro
+      - {{ monarc_ghcr_data_directory }}-fo/data:/backup-source/fo:ro
+      - {{ monarc_ghcr_data_directory }}-bo/captcha:/backup-source/bo-captcha:ro
+      - {{ monarc_ghcr_data_directory }}-fo/captcha:/backup-source/fo-captcha:ro
+{% else %}
       - bo_data:/backup-source/bo:ro
       - fo_data:/backup-source/fo:ro
+{% endif %}
       - ./config:/backup-source/config:ro
       - ./secrets:/backup-source/secrets:ro
       - ./scripts:/backup-source/scripts:ro
       - ./compose.yml:/backup-source/compose.yml:ro
+{% if monarc_ghcr_proxy_network %}
+      - ./docker-compose.bo.yml:/backup-source/docker-compose.bo.yml:ro
+      - ./docker-compose.fo.yml:/backup-source/docker-compose.fo.yml:ro
+{% endif %}
     secrets: [db_admin_password, {{ office }}_admin_password]
 {% endfor %}
 
+{% if 'bo' in (selected_offices | default(['bo', 'fo'])) %}
+{% if not monarc_ghcr_data_directory %}
 volumes:
   database:
   bo_data:
   fo_data:
   bo_captcha:
   fo_captcha:
+{% endif %}
+
+networks:
+  default:
+{% if monarc_ghcr_proxy_network %}
+  proxy:
+    external: true
+    name: {{ monarc_ghcr_proxy_network }}
+{% endif %}
 
 secrets:
   db_admin_password:
@@ -87,3 +137,4 @@ secrets:
     file: ./secrets/bo_admin_password
   fo_admin_password:
     file: ./secrets/fo_admin_password
+{% endif %}

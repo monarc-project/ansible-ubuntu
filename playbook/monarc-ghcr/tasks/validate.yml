@@ -8,16 +8,22 @@
       - ansible_facts['distribution_version'] in ['24.04', '26.04']
       - ansible_facts['architecture'] in ['x86_64', 'aarch64']
       - monarc_ghcr_project is match('^[a-z][a-z0-9-]{2,40}$')
-      - monarc_ghcr_directory is match('^/opt/[a-zA-Z0-9_-]+$')
+      - monarc_ghcr_directory is match('^(/opt|/var/lib/monarc)/[a-zA-Z0-9_-]+$')
       - monarc_ghcr_fo_domain is match('^[a-z0-9][a-z0-9.-]+[a-z0-9]$')
       - monarc_ghcr_bo_domain is match('^[a-z0-9][a-z0-9.-]+[a-z0-9]$')
-      - monarc_ghcr_fo_domain != monarc_ghcr_bo_domain
+      - monarc_ghcr_fo_domain != monarc_ghcr_bo_domain or (monarc_ghcr_bo_path == '/bo' and not monarc_ghcr_manage_apache)
+      - monarc_ghcr_bo_path in ['', '/bo']
+      - monarc_ghcr_phase in ['prepare', 'deploy']
+      - monarc_ghcr_initialization_mode in ['fresh', 'restore']
+      - monarc_ghcr_proxy_network == '' or monarc_ghcr_proxy_network is match('^[a-z][a-z0-9-]+$')
+      - monarc_ghcr_data_directory == '' or monarc_ghcr_data_directory is match('^/var/lib/monarc-data/[a-z][a-z0-9-]+$')
+      - monarc_ghcr_backup_directory is match('^(/opt/[a-zA-Z0-9_-]+/backups|/var/backups/monarc/[a-z][a-z0-9-]+)$')
       - monarc_ghcr_fo_port | int > 1024
       - monarc_ghcr_fo_port | int < 65536
       - monarc_ghcr_bo_port | int > 1024
       - monarc_ghcr_bo_port | int < 65536
       - monarc_ghcr_fo_port | int != monarc_ghcr_bo_port | int
-    fail_msg: Use supported Ubuntu, unique domains, /opt/<name>, and distinct high ports.
+    fail_msg: Use supported Ubuntu and deployment paths; a shared domain requires /bo and the container reverse proxy.
 
 - name: Require explicit GHCR release versions or digests
   ansible.builtin.assert:
@@ -42,6 +48,8 @@
     that:
       - ([monarc_ghcr_common_database, monarc_ghcr_bo_database, monarc_ghcr_fo_database] | unique | length) == 3
       - monarc_ghcr_bo_user != monarc_ghcr_fo_user
+      - monarc_ghcr_bo_user != 'root'
+      - monarc_ghcr_fo_user != 'root'
       - item | length >= 32
       - not item.startswith('REPLACE_')
       - "'\n' not in item and '\r' not in item"

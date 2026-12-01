@@ -1,0 +1,32 @@
+name: {{ monarc_site_rpx_project }}
+services:
+  rpx:
+    image: {{ monarc_site_apache_image | to_json }}
+    restart: unless-stopped
+    command: [httpd-foreground, -f, /usr/local/apache2/conf/monarc/httpd.conf]
+    ports:
+      - '80:80'
+      - '443:443'
+    volumes:
+      - ./apache:/usr/local/apache2/conf/monarc:ro
+      - {{ monarc_site_data_directory }}/rpx/certificates:/etc/letsencrypt:ro
+      - {{ monarc_site_data_directory }}/rpx/acme:/var/www/acme:ro
+    networks: [proxy]
+    logging:
+      driver: local
+  certbot:
+    image: {{ monarc_site_certbot_image | to_json }}
+    profiles: [certificates]
+    environment:
+      http_proxy: {{ monarc_site_http_proxy | to_json }}
+      https_proxy: {{ monarc_site_https_proxy | to_json }}
+      no_proxy: {{ monarc_site_no_proxy | to_json }}
+    volumes:
+      - {{ monarc_site_data_directory }}/rpx/certificates:/etc/letsencrypt
+      - {{ monarc_site_data_directory }}/rpx/acme:/var/www/acme
+    logging:
+      driver: local
+networks:
+  proxy:
+    external: true
+    name: {{ monarc_site_network }}

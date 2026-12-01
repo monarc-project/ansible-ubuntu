@@ -1,0 +1,76 @@
+---
+- name: Check that Docker is available
+  ansible.builtin.command: docker info --format {% raw %}'{{.ServerVersion}}'{% endraw %}
+  changed_when: false
+
+- name: Make deployment directories traversable while keeping configuration files private
+  ansible.builtin.file:
+    path: "{{ monarc_site_directory }}"
+    state: directory
+    owner: root
+    group: root
+    mode: '0755'
+
+- name: Create the shared proxy network if necessary
+  ansible.builtin.command:
+    argv: [docker, network, inspect, "{{ monarc_site_network }}"]
+  register: _monarc_site_network
+  changed_when: false
+  failed_when: false
+
+- name: Create the shared proxy network
+  ansible.builtin.command:
+    argv: [docker, network, create, "{{ monarc_site_network }}"]
+  when: _monarc_site_network.rc != 0
+  changed_when: true
+
+- name: Prepare or deploy each independent pair
+  ansible.builtin.include_role:
+    name: monarc-ghcr
+  vars:
+    monarc_ghcr_install_docker: false
+    monarc_ghcr_manage_apache: false
+    monarc_ghcr_phase: "{{ monarc_site_phase }}"
+    monarc_ghcr_initialization_mode: "{{ pair.initialization_mode | default('restore') }}"
+    monarc_ghcr_project: "monarc-{{ pair.name }}"
+    monarc_ghcr_directory: "{{ monarc_site_directory }}/{{ pair.name }}"
+    monarc_ghcr_data_directory: "{{ monarc_site_data_directory }}/{{ pair.name }}"
+    monarc_ghcr_backup_directory: "{{ monarc_site_backup_directory }}/{{ pair.name }}"
+    monarc_ghcr_proxy_network: "{{ monarc_site_network }}"
+    monarc_ghcr_bo_path: /bo
+    monarc_ghcr_fo_domain: "{{ pair.domain }}"
+    monarc_ghcr_bo_domain: "{{ pair.domain }}"
+    monarc_ghcr_fo_image: "{{ pair.fo_image }}"
+    monarc_ghcr_bo_image: "{{ pair.bo_image }}"
+    monarc_ghcr_common_database: "{{ pair.common_database }}"
+    monarc_ghcr_fo_database: "{{ pair.fo_database }}"
+    monarc_ghcr_bo_database: "{{ pair.bo_database }}"
+    monarc_ghcr_fo_user: "{{ pair.fo_user }}"
+    monarc_ghcr_bo_user: "{{ pair.bo_user }}"
+    monarc_ghcr_db_admin_password: "{{ monarc_site_secrets[pair.name].db_admin_password }}"
+    monarc_ghcr_fo_db_password: "{{ monarc_site_secrets[pair.name].fo_db_password }}"
+    monarc_ghcr_bo_db_password: "{{ monarc_site_secrets[pair.name].bo_db_password }}"
+    monarc_ghcr_fo_admin_password: "{{ monarc_site_secrets[pair.name].fo_admin_password }}"
+    monarc_ghcr_bo_admin_password: "{{ monarc_site_secrets[pair.name].bo_admin_password }}"
+    monarc_ghcr_http_proxy: "{{ monarc_site_http_proxy }}"
+    monarc_ghcr_https_proxy: "{{ monarc_site_https_proxy }}"
+    monarc_ghcr_no_proxy: "{{ monarc_site_no_proxy }}"
+    monarc_ghcr_email_from: "{{ monarc_site_email }}"
+    monarc_ghcr_smtp_host: "{{ pair.smtp_host | default('') }}"
+    monarc_ghcr_smtp_username: "{{ pair.smtp_username | default('') }}"
+    monarc_ghcr_smtp_password: "{{ monarc_site_secrets[pair.name].smtp_password | default('') }}"
+    monarc_ghcr_smtp_port: "{{ pair.smtp_port | default(587) }}"
+    monarc_ghcr_smtp_tls: "{{ pair.smtp_tls | default('tls') }}"
+  loop: "{{ monarc_site_pairs }}"
+  loop_control:
+    loop_var: pair
+    label: "{{ pair.name }}"
+
+- name: Explain the manual restore boundary
+  ansible.builtin.debug:
+    msg: Databases are ready. Import the three matching dumps per pair and restore application data, then run with monarc_site_phase=deploy. Applications and RPX have not been started.
+  when: monarc_site_phase == 'prepare'
+
+- name: Deploy the reverse proxy and automatic certificates
+  ansible.builtin.include_tasks: rpx.yml
+  when: monarc_site_phase == 'deploy'
