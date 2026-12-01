@@ -1,0 +1,6 @@
+---
+- name: Calculate the deployment fingerprint without logging secrets
+  ansible.builtin.set_fact:
+    _monarc_desired_fingerprint: "{{ [lookup('template', 'compose.yml.j2'), lookup('template', 'bo.local.php.j2'), lookup('template', 'fo.local.php.j2'), lookup('file', 'initialize.php'), lookup('file', 'start.sh'), monarc_ghcr_db_admin_password, monarc_ghcr_bo_admin_password, monarc_ghcr_fo_admin_password] | to_json | hash('sha256') }}"
+  no_log: true
+

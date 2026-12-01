@@ -1,0 +1,89 @@
+name: {{ monarc_ghcr_project }}
+
+x-application: &application
+  restart: unless-stopped
+  environment:
+    APP_ENV: production
+    APP_DIR: /var/www/html/monarc
+  entrypoint: [/bin/bash, /deployment/start.sh]
+  healthcheck:
+    test: [CMD, curl, --fail, --silent, 'http://127.0.0.1/']
+    interval: 10s
+    timeout: 5s
+    retries: 20
+    start_period: 20s
+  logging:
+    driver: local
+
+services:
+  db:
+    image: {{ monarc_ghcr_database_image | to_json }}
+    restart: unless-stopped
+    environment:
+      MARIADB_ROOT_PASSWORD_FILE: /run/secrets/db_admin_password
+    secrets: [db_admin_password]
+    volumes:
+      - database:/var/lib/mysql
+    healthcheck:
+      test: [CMD, healthcheck.sh, --connect, --innodb_initialized]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+    logging:
+      driver: local
+
+{% for office in ['bo', 'fo'] %}
+  {{ office }}:
+    <<: *application
+    image: {{ (monarc_ghcr_bo_image if office == 'bo' else monarc_ghcr_fo_image) | to_json }}
+    ports:
+      - "127.0.0.1:{{ monarc_ghcr_bo_port if office == 'bo' else monarc_ghcr_fo_port }}:80"
+    volumes:
+      - {{ office }}_data:/var/www/html/monarc/data
+      - {{ office }}_captcha:/var/www/html/monarc/public/captcha
+      - ./config/{{ office }}.local.php:/var/www/html/monarc/config/autoload/local.php:ro
+      - ./scripts:/deployment:ro
+    depends_on:
+      db:
+        condition: service_healthy
+
+  {{ office }}-init:
+    profiles: [initialize]
+    image: {{ (monarc_ghcr_bo_image if office == 'bo' else monarc_ghcr_fo_image) | to_json }}
+    working_dir: /var/www/html/monarc
+    entrypoint: [php, /deployment/initialize.php]
+    environment:
+      APP_ENV: production
+      APP_DIR: /var/www/html/monarc
+      MONARC_OFFICE: {{ office }}
+      MONARC_COMMON_DATABASE: {{ monarc_ghcr_common_database }}
+      MONARC_BO_DATABASE: {{ monarc_ghcr_bo_database }}
+      MONARC_FO_DATABASE: {{ monarc_ghcr_fo_database }}
+    volumes:
+      - {{ office }}_data:/var/www/html/monarc/data
+      - ./config/{{ office }}.local.php:/var/www/html/monarc/config/autoload/local.php:ro
+      - ./scripts:/deployment:ro
+      - ./backups:/backups
+      - bo_data:/backup-source/bo:ro
+      - fo_data:/backup-source/fo:ro
+      - ./config:/backup-source/config:ro
+      - ./secrets:/backup-source/secrets:ro
+      - ./scripts:/backup-source/scripts:ro
+      - ./compose.yml:/backup-source/compose.yml:ro
+    secrets: [db_admin_password, {{ office }}_admin_password]
+{% endfor %}
+
+volumes:
+  database:
+  bo_data:
+  fo_data:
+  bo_captcha:
+  fo_captcha:
+
+secrets:
+  db_admin_password:
+    file: ./secrets/db_admin_password
+  bo_admin_password:
+    file: ./secrets/bo_admin_password
+  fo_admin_password:
+    file: ./secrets/fo_admin_password

@@ -1,5 +1,17 @@
 # Ansible playbook for MONARC deployement
 
+For prepared FrontOffice/BackOffice GHCR images on Ubuntu 26.04 or 24.04, use the
+separate [GHCR deployment playbook](ghcr/README.md). It supports a linked pair
+alongside existing manual installations. The host installation roles below use
+the older deployment layout.
+
+The host roles download release archives using `monarcfo_version` and
+`monarcbo_version` independently. Their defaults target the upcoming application
+versions; publish the matching `MonarcAppFO-<tag>.tar.gz` and
+`MonarcAppBO-<tag>.tar.gz` assets before deploying, or override each variable with
+an available compatible release. Component package versions do not select an
+application's release tag.
+
 This playbook is used to deploy the whole MONARC architecture in accordance to
 the figure below.
 
@@ -47,6 +59,12 @@ Python 3.10.0
 These roles have been tested with Ansible 2.9.6 - as shipped by default with
 Ubuntu 20.04; you can use the packaged version or another more recent version
 (from pip, poetry, virtualenv, ...)
+
+The `monarcco` role installs the latest available PHP 8.4 patch, requiring PHP 8.4.28 or later,
+and enables its Apache module explicitly.  On Ubuntu it uses `ppa:ondrej/php`
+by default because Ubuntu 22.04 does not ship PHP 8.4.  Set
+`monarc_php_apt_repository` to an empty value only if the target already has a
+trusted repository providing the requested PHP 8.4 packages.
 
 Get the playbook for MONARC and install Ansible on the configuration server:
 
@@ -292,3 +310,8 @@ For security issues please contact us to
 
 For other issues (ideas, improvements, etc.), you can directly submit
 it to [GitHub](https://github.com/monarc-project/MonarcAppFO/issues)
+
+## License
+
+This project is licensed under the GNU Affero General Public License v3.0.
+See [LICENSE](LICENSE) for the full text.

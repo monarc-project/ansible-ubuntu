@@ -3,3 +3,5 @@ inventory/host_vars
 inventory/group_vars
 *.retry
 secrets
+.venv-ghcr/
+__pycache__/
