@@ -160,7 +160,22 @@ Configuration/image changes stop only this pair, back up the old database,
 application data, configuration, scripts and secrets to
 `/opt/monarc-ansible/backups/<timestamp>/`, then run BO/FO migrations before
 starting replacement containers. A backup is complete only when its `COMPLETE`
-file exists. Keep an off-server copy of these private backups and test restoration.
+file exists. These backups contain unencrypted database/application data and
+plaintext credentials, including the database, SMTP and initial administrator
+secrets. Archive compression does not encrypt them. Local access is restricted
+to root; encrypt every off-server copy before transfer and storage, and keep
+the encryption keys separately. Ansible Vault protects the controller's Vault
+file, not the generated runtime configuration or these backups.
+
+Backups are retained indefinitely; the playbook does not prune them. Set an
+operator-managed retention policy and monitor disk usage. For example, keep
+upgrade backups for 30 days and always retain the last known-good matching
+database/data/configuration backup until the new release and a restore have
+been verified. Remove expired local and remote copies only after confirming
+that the required recovery points remain available. Failed backups without a
+`COMPLETE` file also require inspection and cleanup. Test restoration from the
+encrypted off-server copies.
+
 An older image alone is not a database rollback: restore its matching database,
 data volumes and configuration together while both apps are stopped.
 

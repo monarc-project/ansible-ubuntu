@@ -9,7 +9,9 @@
     argv: [a2enmod, proxy, proxy_http, ssl, headers]
   register: _monarc_apache_modules
   changed_when: "'Enabling module' in _monarc_apache_modules.stdout"
-  notify: Check MONARC Apache configuration
+  notify:
+    - Check MONARC Apache configuration
+    - Reload MONARC Apache configuration
 
 - name: Render only the two deployment-owned virtual hosts
   ansible.builtin.template:
@@ -18,7 +20,9 @@
     mode: '0644'
     backup: true
   loop: [bo, fo]
-  notify: Check MONARC Apache configuration
+  notify:
+    - Check MONARC Apache configuration
+    - Reload MONARC Apache configuration
 
 - name: Enable only the deployment-owned virtual hosts
   ansible.builtin.command:
@@ -26,7 +30,9 @@
   loop: [bo, fo]
   register: _monarc_apache_sites
   changed_when: "'Enabling site' in _monarc_apache_sites.stdout"
-  notify: Check MONARC Apache configuration
+  notify:
+    - Check MONARC Apache configuration
+    - Reload MONARC Apache configuration
 
 - name: Enable Apache at boot
   ansible.builtin.systemd_service:

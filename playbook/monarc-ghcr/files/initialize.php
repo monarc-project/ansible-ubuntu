@@ -81,7 +81,7 @@ try {
     identifier($params['user']);
     $user = $database->quote($params['user']) . "@'%'";
     $password = $database->quote($params['password']);
-    $database->exec('CREATE DATABASE IF NOT EXISTS ' . identifier($schema) . ' CHARACTER SET utf8 COLLATE utf8_general_ci');
+    $database->exec('CREATE DATABASE IF NOT EXISTS ' . identifier($schema) . ' CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci');
     $database->exec('CREATE USER IF NOT EXISTS ' . $user . ' IDENTIFIED BY ' . $password);
     $database->exec('ALTER USER ' . $user . ' IDENTIFIED BY ' . $password);
     $database->exec('GRANT ALL PRIVILEGES ON ' . identifier($schema) . '.* TO ' . $user);
@@ -95,7 +95,7 @@ try {
     }
 
     if ($office === 'bo') {
-        $database->exec('CREATE DATABASE IF NOT EXISTS ' . identifier($common) . ' CHARACTER SET utf8 COLLATE utf8_general_ci');
+        $database->exec('CREATE DATABASE IF NOT EXISTS ' . identifier($common) . ' CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci');
         $database->exec('GRANT ALL PRIVILEGES ON ' . identifier($common) . '.* TO ' . $user);
         if (!is_file('data/.ansible-common-bootstrapped')) {
             if (tableCount($database, $common) !== 0) {

@@ -5,6 +5,13 @@ separate [GHCR deployment playbook](ghcr/README.md). It supports a linked pair
 alongside existing manual installations. The host installation roles below use
 the older deployment layout.
 
+The host roles download release archives using `monarcfo_version` and
+`monarcbo_version` independently. Their defaults target the upcoming application
+versions; publish the matching `MonarcAppFO-<tag>.tar.gz` and
+`MonarcAppBO-<tag>.tar.gz` assets before deploying, or override each variable with
+an available compatible release. Component package versions do not select an
+application's release tag.
+
 This playbook is used to deploy the whole MONARC architecture in accordance to
 the figure below.
 
