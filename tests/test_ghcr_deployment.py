@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import secrets
 import shutil
+import ssl
 import subprocess
 import tempfile
 import time
@@ -131,17 +132,92 @@ class GhcrDeploymentTest(unittest.TestCase):
 
     @unittest.skipUnless(os.environ.get('MONARC_GHCR_RUNTIME_TEST') == '1', 'Set MONARC_GHCR_RUNTIME_TEST=1 for Docker tests')
     def test_apache_https_configuration(self):
+        import yaml  # Available in the Ansible controller's Python environment.
+
         command('openssl', 'req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1',
                 '-subj', '/CN=monarc.test', '-keyout', str(self.directory / 'test.key'),
                 '-out', str(self.directory / 'test.crt'))
-        args = ['docker', 'run', '--rm', '--network', 'none', '--entrypoint', 'bash']
-        for source, target in [('test.key', '/tmp/test.key'), ('test.crt', '/tmp/test.crt'),
-                               ('fo.conf', '/etc/apache2/sites-enabled/ghcr-fo.conf'),
-                               ('bo.conf', '/etc/apache2/sites-enabled/ghcr-bo.conf')]:
-            args += ['-v', str(self.directory / source) + ':' + target + ':ro']
-        args += [self.values['monarc_ghcr_bo_image'], '-ec',
-                 'a2enmod proxy proxy_http >/dev/null\napache2ctl configtest']
-        self.assertIn('Syntax OK', command(*args).stderr)
+        project = self.values['monarc_ghcr_project']
+        sites = self.directory / 'apache-sites'
+        sites.mkdir()
+        # Start Apache with the package configuration before applying the role.
+        startup = '''a2dismod ssl >/dev/null
+mkdir -p /tmp/bo /tmp/fo
+echo BackOffice > /tmp/bo/index.html
+echo FrontOffice > /tmp/fo/index.html
+php -S 127.0.0.1:18582 -t /tmp/bo >/tmp/bo.log 2>&1 &
+php -S 127.0.0.1:18581 -t /tmp/fo >/tmp/fo.log 2>&1 &
+exec apache2-foreground'''
+        container = command('docker', 'run', '-d', '--rm', '--entrypoint', 'bash',
+                            '-p', '127.0.0.1::80', '-p', '127.0.0.1::443',
+                            '-v', str(self.directory) + ':/monarc-test:ro',
+                            self.values['monarc_ghcr_bo_image'], '-ec', startup).stdout.strip()
+        try:
+            for office in ['bo', 'fo']:
+                name = project + '-' + office + '.conf'
+                command('docker', 'exec', container, 'ln', '-s', '/monarc-test/apache-sites/' + name,
+                        '/etc/apache2/sites-available/' + name)
+            tasks = yaml.safe_load((ROLE / 'tasks/apache.yml').read_text())
+            handlers = yaml.safe_load((ROLE / 'handlers/main.yml').read_text())
+            # Run the real notifying tasks and handlers; adapt host paths and
+            # systemd's reload to the disposable container's foreground Apache.
+            tasks = [task for task in tasks if not any(key in task for key in
+                     ['ansible.builtin.apt', 'ansible.builtin.systemd_service'])]
+            for task in tasks:
+                if 'ansible.builtin.command' in task:
+                    task['ansible.builtin.command']['argv'][:0] = ['docker', 'exec', container]
+                if 'ansible.builtin.template' in task:
+                    template = task['ansible.builtin.template']
+                    template['src'] = str(ROLE / 'templates/apache.conf.j2')
+                    template['dest'] = str(sites) + '/{{ monarc_ghcr_project }}-{{ item }}.conf'
+            for handler in handlers:
+                if 'ansible.builtin.command' in handler:
+                    handler['ansible.builtin.command'] = {
+                        'argv': ['docker', 'exec', container, 'apache2ctl', 'configtest']}
+                if 'ansible.builtin.systemd_service' in handler:
+                    del handler['ansible.builtin.systemd_service']
+                    handler['ansible.builtin.command'] = {
+                        'argv': ['docker', 'exec', container, 'apache2ctl', 'graceful']}
+            values = {**self.values}
+            for office in ['bo', 'fo']:
+                values['monarc_ghcr_' + office + '_certificate'] = '/monarc-test/test.crt'
+                values['monarc_ghcr_' + office + '_certificate_key'] = '/monarc-test/test.key'
+            play = [{'hosts': 'localhost', 'connection': 'local', 'gather_facts': False,
+                     'vars': values, 'tasks': tasks, 'handlers': handlers}]
+            path = self.directory / 'apache-handlers.json'
+            path.write_text(json.dumps(play))
+
+            def apply():
+                return command('ansible-playbook', '-i', 'localhost,', str(path),
+                               env=self.environment, check=False)
+
+            result = apply()
+            self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+            self.assertLess(result.stdout.index('RUNNING HANDLER [Check MONARC'),
+                            result.stdout.index('RUNNING HANDLER [Reload MONARC'))
+            port = command('docker', 'port', container, '443/tcp').stdout.strip().rsplit(':', 1)[1]
+            for office, expected in [('bo', 'BackOffice'), ('fo', 'FrontOffice')]:
+                request = urllib.request.Request('https://127.0.0.1:' + port + '/',
+                    headers={'Host': self.values['monarc_ghcr_' + office + '_domain']})
+                with urllib.request.urlopen(request, context=ssl._create_unverified_context()) as response:
+                    self.assertEqual(expected, response.read().decode().strip())
+            result = apply()
+            self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+            self.assertNotIn('RUNNING HANDLER', result.stdout)
+
+            # Invalid changes must fail validation without reloading Apache.
+            template = self.directory / 'invalid-apache.conf.j2'
+            template.write_text((ROLE / 'templates/apache.conf.j2').read_text() + '\nInvalidMonarcDirective on\n')
+            for task in tasks:
+                if 'ansible.builtin.template' in task:
+                    task['ansible.builtin.template']['src'] = str(template)
+            path.write_text(json.dumps(play))
+            result = apply()
+            self.assertNotEqual(0, result.returncode)
+            self.assertIn('RUNNING HANDLER [Check MONARC', result.stdout)
+            self.assertNotIn('RUNNING HANDLER [Reload MONARC', result.stdout)
+        finally:
+            command('docker', 'stop', '--time', '5', container, check=False)
 
     @unittest.skipUnless(os.environ.get('MONARC_GHCR_RUNTIME_TEST') == '1', 'Set MONARC_GHCR_RUNTIME_TEST=1 for Docker tests')
     def test_fresh_install_recreation_and_upgrade_keep_users_and_data(self):
@@ -149,6 +225,12 @@ class GhcrDeploymentTest(unittest.TestCase):
             self.compose('up', '-d', '--wait', '--wait-timeout', '180', 'db')
             for office in ['bo', 'fo']:
                 self.compose('run', '--rm', '--no-deps', office + '-init')
+            defaults = self.compose('exec', '-T', 'db', 'sh', '-ec',
+                'export MYSQL_PWD="$(cat /run/secrets/db_admin_password)"; '
+                'exec mariadb --user=root --batch --skip-column-names -e '
+                '"SELECT DEFAULT_CHARACTER_SET_NAME, DEFAULT_COLLATION_NAME FROM information_schema.SCHEMATA '
+                "WHERE SCHEMA_NAME IN ('ansible_common', 'ansible_master', 'ansible_cli')\"").stdout
+            self.assertEqual(['utf8mb4\tutf8mb4_general_ci'] * 3, defaults.strip().splitlines())
             self.compose('up', '-d', '--wait', '--wait-timeout', '180', 'bo', 'fo')
             self.login_both()
             for office in ['bo', 'fo']:
