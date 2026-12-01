@@ -33,6 +33,21 @@ function tableCount(PDO $database, string $schema): int
     return (int) $query->fetchColumn();
 }
 
+function requireRestoredSchema(PDO $database, string $schema, array $tables): void
+{
+    $query = $database->prepare('SELECT table_name FROM information_schema.tables WHERE table_schema = ?');
+    $query->execute([$schema]);
+    $present = $query->fetchAll(PDO::FETCH_COLUMN);
+    foreach ($tables as $table) {
+        if (!in_array($table, $present, true)) {
+            throw new RuntimeException('Restore ' . $schema . ' including its migration history before deployment; missing ' . $table . '.');
+        }
+    }
+    if ((int) $database->query('SELECT COUNT(*) FROM ' . identifier($schema) . '.phinxlog')->fetchColumn() === 0) {
+        throw new RuntimeException('The restored migration history is empty in ' . $schema . '; inspect the dump before running migrations.');
+    }
+}
+
 try {
     $office = getenv('MONARC_OFFICE');
     if (!in_array($office, ['bo', 'fo'], true)) {
@@ -84,10 +99,21 @@ try {
     $database->exec('CREATE DATABASE IF NOT EXISTS ' . identifier($schema) . ' CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci');
     $database->exec('CREATE USER IF NOT EXISTS ' . $user . ' IDENTIFIED BY ' . $password);
     $database->exec('ALTER USER ' . $user . ' IDENTIFIED BY ' . $password);
+    // These are dedicated application accounts. Remove stale privileges before
+    // granting this office schema and its exact common-schema permissions.
+    $database->exec('REVOKE ALL PRIVILEGES, GRANT OPTION FROM ' . $user);
     $database->exec('GRANT ALL PRIVILEGES ON ' . identifier($schema) . '.* TO ' . $user);
 
     $initialized = is_file('data/.ansible-initialized');
-    if (!$initialized && !is_file('data/.ansible-initialization-started')) {
+    $restoring = getenv('MONARC_INITIALIZATION_MODE') === 'restore';
+    if ($restoring) {
+        requireRestoredSchema($database, $common, ['phinxlog']);
+        requireRestoredSchema($database, $schema, ['phinxlog', 'users']);
+        if ((int) $database->query('SELECT COUNT(*) FROM ' . identifier($schema) . '.users')->fetchColumn() === 0) {
+            throw new RuntimeException('The restored office has no users; import the complete office database.');
+        }
+    }
+    if (!$initialized && !$restoring && !is_file('data/.ansible-initialization-started')) {
         if (tableCount($database, $schema) !== 0) {
             throw new RuntimeException('Refusing to adopt an existing office schema without its deployment state.');
         }
@@ -97,7 +123,7 @@ try {
     if ($office === 'bo') {
         $database->exec('CREATE DATABASE IF NOT EXISTS ' . identifier($common) . ' CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci');
         $database->exec('GRANT ALL PRIVILEGES ON ' . identifier($common) . '.* TO ' . $user);
-        if (!is_file('data/.ansible-common-bootstrapped')) {
+        if (!$restoring && !is_file('data/.ansible-common-bootstrapped')) {
             if (tableCount($database, $common) !== 0) {
                 throw new RuntimeException('Common bootstrap is incomplete or unmanaged; restore/inspect it before retrying.');
             }
@@ -120,7 +146,7 @@ try {
             'migrate', '-c', 'module/Monarc/' . $migrationModule . '/migrations/phinx.php',
         ]);
     }
-    if (!$initialized) {
+    if (!$initialized && !$restoring) {
         if (is_file('data/.ansible-seed-started')) {
             throw new RuntimeException('An initial seed was interrupted; inspect/restore it before retrying.');
         }
@@ -140,6 +166,13 @@ try {
         }
         touch('data/.ansible-initialized');
         unlink('data/.ansible-seed-started');
+    }
+    if ($restoring) {
+        // Existing users and passwords are retained; only schema migrations run.
+        touch('data/.ansible-initialized');
+        if ($office === 'bo') {
+            touch('data/.ansible-common-bootstrapped');
+        }
     }
     echo 'Initialized and migrated ', $module, PHP_EOL;
 } catch (Throwable $exception) {

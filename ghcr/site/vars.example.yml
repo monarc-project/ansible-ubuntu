@@ -1,0 +1,33 @@
+# Copy to secrets/ghcr/site-vars.yml. Application images must use actual published pins.
+monarc_site_phase: prepare
+monarc_site_email: monarc-admin@example.org
+
+# Copy the proxy addresses from /etc/environment. Keep any credentials in Vault.
+monarc_site_http_proxy: ''
+monarc_site_https_proxy: ''
+
+# Override infrastructure image references with approved digests if required.
+# monarc_site_apache_image: httpd@sha256:...
+# monarc_site_certbot_image: certbot/certbot@sha256:...
+
+monarc_site_pairs:
+  - name: formation
+    domain: formation.monarc.lu
+    fo_image: ghcr.io/monarc-project/monarcappfo@sha256:REPLACE_WITH_APPROVED_DIGEST
+    bo_image: ghcr.io/monarc-project/monarcappbo@sha256:REPLACE_WITH_APPROVED_DIGEST
+    initialization_mode: restore
+    common_database: monarc_common
+    fo_database: monarc_cli
+    bo_database: monarc_master
+    fo_user: formation_fo
+    bo_user: formation_bo
+  - name: stage
+    domain: stage.monarc.lu
+    fo_image: ghcr.io/monarc-project/monarcappfo@sha256:REPLACE_WITH_APPROVED_DIGEST
+    bo_image: ghcr.io/monarc-project/monarcappbo@sha256:REPLACE_WITH_APPROVED_DIGEST
+    initialization_mode: restore
+    common_database: monarc_dev_common
+    fo_database: monarc_dev
+    bo_database: monarc_dev_master
+    fo_user: stage_fo
+    bo_user: stage_bo

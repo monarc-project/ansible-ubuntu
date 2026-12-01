@@ -7,7 +7,7 @@
     msg:
       - "Project {{ monarc_ghcr_project }} in {{ monarc_ghcr_directory }}"
       - "FO {{ monarc_ghcr_fo_image }} at https://{{ monarc_ghcr_fo_domain }}"
-      - "BO {{ monarc_ghcr_bo_image }} at https://{{ monarc_ghcr_bo_domain }}"
+      - "BO {{ monarc_ghcr_bo_image }} at https://{{ monarc_ghcr_bo_domain }}{{ monarc_ghcr_bo_path }}"
       - "Preflight only: installation, image pulls, migrations and service changes are skipped."
   when: ansible_check_mode
 

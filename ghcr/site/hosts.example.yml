@@ -1,0 +1,7 @@
+all:
+  children:
+    monarc_ghcr:
+      hosts:
+        client2:
+          ansible_connection: local
+          ansible_python_interpreter: /usr/bin/python3

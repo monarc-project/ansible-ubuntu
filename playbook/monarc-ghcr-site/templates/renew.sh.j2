@@ -1,0 +1,12 @@
+#!/bin/sh
+set -eu
+cd {{ monarc_site_directory }}/rpx
+renew_status=0
+docker compose -f docker-compose.yml run --rm certbot renew --non-interactive \
+  --deploy-hook 'touch /var/www/acme/.renewed' || renew_status=$?
+if [ -f {{ monarc_site_data_directory }}/rpx/acme/.renewed ]; then
+    docker compose -f docker-compose.yml exec -T rpx httpd -t -f /usr/local/apache2/conf/monarc/httpd.conf
+    docker compose -f docker-compose.yml exec -T rpx httpd -k graceful -f /usr/local/apache2/conf/monarc/httpd.conf
+    rm -f {{ monarc_site_data_directory }}/rpx/acme/.renewed
+fi
+exit "$renew_status"

@@ -1,0 +1,24 @@
+Listen 443
+SSLProtocol all -SSLv3 -TLSv1 -TLSv1.1
+SSLSessionCache shmcb:/usr/local/apache2/logs/ssl_scache(512000)
+{% for pair in monarc_site_pairs %}
+<VirtualHost *:443>
+    ServerName {{ pair.domain }}
+    SSLEngine on
+    SSLCertificateFile /etc/letsencrypt/live/{{ pair.domain }}/fullchain.pem
+    SSLCertificateKeyFile /etc/letsencrypt/live/{{ pair.domain }}/privkey.pem
+    ProxyPreserveHost On
+    RequestHeader set X-Forwarded-Proto "https"
+    RequestHeader set X-Forwarded-Port "443"
+    Header always set Strict-Transport-Security "max-age=31536000"
+    Header always set X-Content-Type-Options nosniff
+    RedirectMatch 301 ^/bo$ /bo/
+    ProxyPass /bo/ http://monarc-{{ pair.name }}-bo/ connectiontimeout=5 timeout=520
+    ProxyPassReverse /bo/ http://monarc-{{ pair.name }}-bo/
+    <Location /bo/>
+        ProxyPassReverseCookiePath / /bo/
+    </Location>
+    ProxyPass / http://monarc-{{ pair.name }}-fo/ connectiontimeout=5 timeout=520
+    ProxyPassReverse / http://monarc-{{ pair.name }}-fo/
+</VirtualHost>
+{% endfor %}

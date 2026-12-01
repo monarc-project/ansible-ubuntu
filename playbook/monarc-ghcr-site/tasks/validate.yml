@@ -1,0 +1,51 @@
+---
+- name: Validate site directories and phases
+  ansible.builtin.assert:
+    that:
+      - ansible_version.full is version('2.21', '>=')
+      - ansible_facts.distribution == 'Ubuntu'
+      - ansible_facts.distribution_version in ['24.04', '26.04']
+      - ansible_facts.architecture in ['x86_64', 'aarch64']
+      - monarc_site_phase in ['prepare', 'deploy']
+      - monarc_site_directory == '/var/lib/monarc'
+      - monarc_site_data_directory == '/var/lib/monarc-data'
+      - monarc_site_backup_directory == '/var/backups/monarc'
+      - monarc_site_network is match('^[a-z][a-z0-9-]+$')
+      - monarc_site_rpx_project is match('^[a-z][a-z0-9-]+$')
+      - monarc_site_pairs | length == 2
+      - (monarc_site_pairs | map(attribute='name') | sort) == ['formation', 'stage']
+      - monarc_site_pairs | map(attribute='domain') | unique | length == 2
+      - monarc_site_email is match('^[^\s@]+@[^\s@]+\.[^\s@]+$')
+    fail_msg: Configure formation and stage, a contact email, and the agreed /var/lib and backup paths.
+
+- name: Validate each pair before making site changes
+  ansible.builtin.include_role:
+    name: monarc-ghcr
+    tasks_from: validate
+  vars:
+    monarc_ghcr_project: "monarc-{{ pair.name }}"
+    monarc_ghcr_directory: "{{ monarc_site_directory }}/{{ pair.name }}"
+    monarc_ghcr_data_directory: "{{ monarc_site_data_directory }}/{{ pair.name }}"
+    monarc_ghcr_backup_directory: "{{ monarc_site_backup_directory }}/{{ pair.name }}"
+    monarc_ghcr_manage_apache: false
+    monarc_ghcr_phase: "{{ monarc_site_phase }}"
+    monarc_ghcr_initialization_mode: "{{ pair.initialization_mode | default('restore') }}"
+    monarc_ghcr_bo_path: /bo
+    monarc_ghcr_fo_domain: "{{ pair.domain }}"
+    monarc_ghcr_bo_domain: "{{ pair.domain }}"
+    monarc_ghcr_fo_image: "{{ pair.fo_image }}"
+    monarc_ghcr_bo_image: "{{ pair.bo_image }}"
+    monarc_ghcr_common_database: "{{ pair.common_database }}"
+    monarc_ghcr_fo_database: "{{ pair.fo_database }}"
+    monarc_ghcr_bo_database: "{{ pair.bo_database }}"
+    monarc_ghcr_fo_user: "{{ pair.fo_user }}"
+    monarc_ghcr_bo_user: "{{ pair.bo_user }}"
+    monarc_ghcr_db_admin_password: "{{ monarc_site_secrets[pair.name].db_admin_password }}"
+    monarc_ghcr_fo_db_password: "{{ monarc_site_secrets[pair.name].fo_db_password }}"
+    monarc_ghcr_bo_db_password: "{{ monarc_site_secrets[pair.name].bo_db_password }}"
+    monarc_ghcr_fo_admin_password: "{{ monarc_site_secrets[pair.name].fo_admin_password }}"
+    monarc_ghcr_bo_admin_password: "{{ monarc_site_secrets[pair.name].bo_admin_password }}"
+  loop: "{{ monarc_site_pairs }}"
+  loop_control:
+    loop_var: pair
+    label: "{{ pair.name }}"

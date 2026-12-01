@@ -1,5 +1,8 @@
 # Deploy FrontOffice and BackOffice GHCR images
 
+For the formation/stage layout with a containerised RPX, BO under `/bo/` and a
+manual database restore phase, use [the site playbook](site/README.md).
+
 This separate playbook installs one linked FO/BO pair on Ubuntu 26.04 or 24.04.
 It uses Docker Engine with Compose, one private MariaDB container, and prepared
 application images built with `Dockerfile.ghcr`. PHP runs inside both images;
