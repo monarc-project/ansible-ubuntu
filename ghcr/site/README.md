@@ -1,19 +1,34 @@
-# Formation and stage on client2
+# Deploy two FO/BO pairs behind an Apache reverse proxy
 
 Run Ansible on the Ubuntu server itself. This playbook creates a separate MariaDB
 container for each pair and one Apache RPX container for both domains. Each FO is
 served at `/`; its BO is served at `/bo/`. Only RPX publishes ports 80 and 443.
 The application images each run their own Apache. Database ports are not published.
 
+The examples use `site-a.example.com` and `site-b.example.com`, with pair names
+`site-a` and `site-b`. Replace them with your own domains and pair names. Each
+pair name must start with a lowercase letter and contain only lowercase letters,
+digits or hyphens, with at least two characters. Use matching pair keys in
+`monarc_site_secrets`. Pair names determine directories, Compose projects and
+container aliases; retain the names already configured for an existing deployment.
+
 The existing single-pair `monarc-ghcr.yaml` playbook remains available for separate
 FO/BO domains and a host reverse proxy. Use `playbook/monarc-ghcr-site.yaml` for
 the layout in this guide.
 
+Optional statistics use the standalone `stats-service:v0.6.0` image on x86-64
+hosts. Set `stats_enabled: true` and `stats_image` on the selected pair, with
+`stats_db_password`, `stats_secret_key` and `stats_api_key` in that pair's Vault
+entry. The pair gets private PostgreSQL storage and FO API settings automatically.
+The dashboard's public proxy route remains operator-managed; its container alias
+is `monarc-<pair>-stats:5000`. See [the statistics configuration](../README.md#optional-statistics-service).
+
 ## Prepare the server-side inventory
 
 Docker Engine and Compose 2.20.3 or later must already work. Configure Docker's
-daemon proxy separately from `/etc/environment`. The repository checkout is
-`/var/lib/ansible-ubuntu`; your SSH user owns the checkout. Run Ansible as that
+daemon proxy separately from `/etc/environment` if your network requires a proxy.
+The commands below assume a checkout at `/var/lib/ansible-ubuntu`; adapt that
+repository path if needed. Your SSH user owns the checkout. Run Ansible as that
 user with sudo escalation, not from a root-owned Python virtual environment.
 
 ```bash
@@ -22,9 +37,10 @@ source .venv-ghcr/bin/activate
 install -d -m 0700 secrets secrets/ghcr
 ```
 
-Keep the `secrets/ghcr/hosts.yml` inventory you already created. For a new inventory,
-copy `ghcr/site/hosts.example.yml` there. It uses `ansible_connection: local` to
-manage this server without a second SSH connection.
+For a new inventory, copy `ghcr/site/hosts.example.yml` to
+`secrets/ghcr/hosts.yml`. Keep an existing inventory if already configured. The
+example uses `monarc_server` as an inventory alias and `ansible_connection: local`
+to manage the server on which Ansible runs without a second SSH connection.
 
 Create private copies once, preserving any files you have already edited:
 
@@ -36,16 +52,15 @@ chmod 0600 secrets/ghcr/*.yml
 
 Set your ACME contact email and approved FO/BO image digests in `site-vars.yml`.
 Each pair's images must lock the same `monarc/core` reference. BO must contain
-the `monarc.bo` browser-storage prefix; deployment under `/bo/` rejects older
-images, which share authentication storage with FO on the same origin. Publish
-the ng-backoffice change and update MonarcAppBO's frontend pin before building
-that image. Preparation can use an older BO image to stage the database; select
-the corrected image before activation.
+the `monarc.bo` browser-storage prefix to isolate FO and BO authentication on
+the same origin. The playbook checks this before activation; select compatible
+images or rebuild BO with a frontend release containing that prefix.
 
-Copy the actual forward proxy addresses into `monarc_site_http_proxy` and
-`monarc_site_https_proxy`. Put authenticated proxy URLs in Vault instead of the
-ordinary variables file. These settings are passed to Certbot and the applications;
-they do not configure Docker's daemon. Local container requests bypass the proxy.
+If required, set `monarc_site_http_proxy` and `monarc_site_https_proxy` to your
+network's forward proxy addresses; otherwise leave them empty. Put authenticated
+proxy URLs in Vault instead of the ordinary variables file. These settings are
+passed to Certbot and the applications; they do not configure Docker's daemon.
+Local container requests bypass the proxy.
 
 Generate ten distinct passwords with `openssl rand -hex 24` and fill the Vault
 template. Initial administrator passwords are retained as fresh-install settings;
@@ -71,8 +86,9 @@ Check mode validates the plan without pulling images or changing services.
 The default phase is `prepare`. It pulls the images, validates their release
 assembly, creates the shared proxy network, writes private configuration, copies
 packaged runtime files such as FO fonts into empty bind mounts without replacing
-existing files, and starts only the two databases. It does not start applications
-or RPX, run migrations, import bootstrap SQL, or create initial application users.
+existing files, and starts only the databases, including PostgreSQL if statistics
+are enabled. It does not start applications or RPX, run migrations, import
+bootstrap SQL, or create initial application users.
 Preparation is rejected for a pair that already has a successful deployment.
 
 ```bash
@@ -81,11 +97,12 @@ ansible-playbook -i ../secrets/ghcr/hosts.yml ../playbook/monarc-ghcr-site.yaml 
   -e monarc_site_phase=prepare --ask-vault-pass
 ```
 
-Generated files live in `/var/lib/monarc/{formation,stage}`. Each directory has
+With the example pair names, generated files live in
+`/var/lib/monarc/{site-a,site-b}`. Each directory has
 `docker-compose.fo.yml`, `docker-compose.bo.yml` and a `compose.yml` entry file
 that loads them together. App data and CAPTCHA directories are bind-mounted from
-`/var/lib/monarc-data/{formation,stage}-{fo,bo}`. The database directories are
-`/var/lib/monarc-data/database/{formation,stage}`. Configuration files and secrets
+`/var/lib/monarc-data/{site-a,site-b}-{fo,bo}`. The database directories are
+`/var/lib/monarc-data/database/{site-a,site-b}`. Configuration files and secrets
 are root-readable; only runtime directories are writable by UID/GID 33.
 
 ## Manually restore the matching dumps
@@ -94,23 +111,24 @@ Keep the source dumps unchanged and preserve their migration-history tables.
 Restore only application schemas, not the source server's `mysql` grant tables.
 The source databases must be compatible with the selected MariaDB version.
 
-For formation, create the destination schemas if your dumps do not do so:
+For `site-a`, create the destination schemas if your dumps do not do so. Use
+the schema names configured in your private variables file:
 
 ```bash
-cd /var/lib/monarc/formation
+cd /var/lib/monarc/site-a
 sudo docker compose exec -T db sh -ec \
-  'export MYSQL_PWD="$(cat /run/secrets/db_admin_password)"; exec mariadb -uroot -e "CREATE DATABASE IF NOT EXISTS monarc_common CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci; CREATE DATABASE IF NOT EXISTS monarc_master CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci; CREATE DATABASE IF NOT EXISTS monarc_cli CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci;"'
+  'export MYSQL_PWD="$(cat /run/secrets/db_admin_password)"; exec mariadb -uroot -e "CREATE DATABASE IF NOT EXISTS site_a_common CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci; CREATE DATABASE IF NOT EXISTS site_a_bo CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci; CREATE DATABASE IF NOT EXISTS site_a_fo CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci;"'
 
 sudo docker compose exec -T db sh -ec \
-  'export MYSQL_PWD="$(cat /run/secrets/db_admin_password)"; exec mariadb -uroot monarc_common' < /path/to/formation-common.sql
+  'export MYSQL_PWD="$(cat /run/secrets/db_admin_password)"; exec mariadb -uroot site_a_common' < /path/to/site-a-common.sql
 sudo docker compose exec -T db sh -ec \
-  'export MYSQL_PWD="$(cat /run/secrets/db_admin_password)"; exec mariadb -uroot monarc_master' < /path/to/formation-master.sql
+  'export MYSQL_PWD="$(cat /run/secrets/db_admin_password)"; exec mariadb -uroot site_a_bo' < /path/to/site-a-bo.sql
 sudo docker compose exec -T db sh -ec \
-  'export MYSQL_PWD="$(cat /run/secrets/db_admin_password)"; exec mariadb -uroot monarc_cli' < /path/to/formation-cli.sql
+  'export MYSQL_PWD="$(cat /run/secrets/db_admin_password)"; exec mariadb -uroot site_a_fo' < /path/to/site-a-fo.sql
 ```
 
-Repeat from `/var/lib/monarc/stage` for `monarc_dev_common`, `monarc_dev_master`
-and `monarc_dev`. Check dumps for embedded `CREATE DATABASE` and `USE` statements:
+Repeat from `/var/lib/monarc/site-b` for `site_b_common`, `site_b_bo`
+and `site_b_fo`. Check dumps for embedded `CREATE DATABASE` and `USE` statements:
 the database argument does not override those statements. Remap names in a working
 copy if required before importing. If source dump files are root-only, use a root
 shell for the input redirection as well. Protect dumps because they contain users
@@ -125,9 +143,10 @@ managed migration; keep an independent copy of the original dumps and files.
 
 ## Activate applications and certificates
 
-The domains must resolve to client2 and inbound ports 80/443 must reach it. Port
-80 must be available to the RPX container; host Apache must not occupy it. The
-Certbot container needs outbound HTTPS through the configured forward proxy.
+The configured domains must resolve to the deployment server and inbound ports
+80/443 must reach it. Port 80 must be available to the RPX container; host Apache
+must not occupy it. The Certbot container needs outbound HTTPS, through a forward
+proxy if your network requires one.
 
 Keep `initialization_mode: restore` for both pairs. This mode requires users and
 migration history in each office and common-schema migration history. It runs BO
@@ -153,7 +172,7 @@ on both HTTPS domains through the server's own RPX, without a DNS round trip.
 ```bash
 sudo systemctl list-timers monarc-ghcr-renew.timer
 sudo systemctl status monarc-ghcr-renew.timer --no-pager
-cd /var/lib/monarc/formation
+cd /var/lib/monarc/site-a
 sudo docker compose ps
 sudo docker compose exec fo bash
 sudo docker compose exec bo bash
@@ -162,6 +181,6 @@ sudo docker compose exec bo bash
 Check both applications' logins, BO/FO login isolation, CAPTCHA, reports, uploads
 and email links. Repeat the deploy command to verify an unchanged run does not
 seed users or rerun initialization. Later image changes back up each pair under
-`/var/backups/monarc/{formation,stage}` before migrations. Keep backups off-host
+`/var/backups/monarc/{site-a,site-b}` before migrations. Keep backups off-host
 as well. Database downgrades require restoring the matching backup, not merely
 selecting an older application image.

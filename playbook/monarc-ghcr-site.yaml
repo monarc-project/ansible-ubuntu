@@ -1,5 +1,5 @@
 ---
-- name: Deploy formation and stage behind the Apache reverse proxy
+- name: Deploy two linked application pairs behind the Apache reverse proxy
   hosts: monarc_ghcr
   become: true
   serial: 1

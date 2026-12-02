@@ -13,10 +13,11 @@
       - monarc_site_network is match('^[a-z][a-z0-9-]+$')
       - monarc_site_rpx_project is match('^[a-z][a-z0-9-]+$')
       - monarc_site_pairs | length == 2
-      - (monarc_site_pairs | map(attribute='name') | sort) == ['formation', 'stage']
+      - monarc_site_pairs | map(attribute='name') | unique | length == 2
+      - monarc_site_pairs | map(attribute='name') | select('match', '^[a-z][a-z0-9-]+$') | list | length == 2
       - monarc_site_pairs | map(attribute='domain') | unique | length == 2
       - monarc_site_email is match('^[^\s@]+@[^\s@]+\.[^\s@]+$')
-    fail_msg: Configure formation and stage, a contact email, and the agreed /var/lib and backup paths.
+    fail_msg: Configure two distinct pairs with lowercase names containing letters, digits or hyphens, a contact email, and the supported /var/lib and backup paths.
 
 - name: Validate each pair before making site changes
   ansible.builtin.include_role:
@@ -35,6 +36,12 @@
     monarc_ghcr_bo_domain: "{{ pair.domain }}"
     monarc_ghcr_fo_image: "{{ pair.fo_image }}"
     monarc_ghcr_bo_image: "{{ pair.bo_image }}"
+    monarc_ghcr_stats_enabled: "{{ pair.stats_enabled | default(false) }}"
+    monarc_ghcr_stats_image: "{{ pair.stats_image | default('ghcr.io/monarc-project/stats-service:v0.6.0') }}"
+    monarc_ghcr_stats_public_url: "{{ pair.stats_public_url | default('http://localhost:18585') }}"
+    monarc_ghcr_stats_db_password: "{{ monarc_site_secrets[pair.name].stats_db_password | default('') }}"
+    monarc_ghcr_stats_secret_key: "{{ monarc_site_secrets[pair.name].stats_secret_key | default('') }}"
+    monarc_ghcr_stats_api_key: "{{ monarc_site_secrets[pair.name].stats_api_key | default('') }}"
     monarc_ghcr_common_database: "{{ pair.common_database }}"
     monarc_ghcr_fo_database: "{{ pair.fo_database }}"
     monarc_ghcr_bo_database: "{{ pair.bo_database }}"

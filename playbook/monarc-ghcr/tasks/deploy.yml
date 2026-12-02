@@ -170,6 +170,10 @@
     fail_msg: Choose FO and BO images built with the same locked monarc/core reference.
   when: _monarc_deploy_changed
 
+- name: Prepare the optional standalone statistics service
+  ansible.builtin.include_tasks: stats-preflight.yml
+  when: monarc_ghcr_stats_enabled | bool
+
 - name: Stop only this pair before changing its configuration or schema
   ansible.builtin.command:
     argv: "{{ monarc_ghcr_compose + ['stop', 'fo', 'bo'] }}"
@@ -195,6 +199,26 @@
   no_log: true
   diff: false
 
+- name: Write protected statistics secrets
+  ansible.builtin.copy:
+    content: "{{ item.value }}"
+    dest: "{{ monarc_ghcr_directory }}/secrets/{{ item.name }}"
+    mode: '0600'
+  loop:
+    - {name: stats_db_password, value: "{{ monarc_ghcr_stats_db_password }}"}
+    - {name: stats_secret_key, value: "{{ monarc_ghcr_stats_secret_key }}"}
+    - {name: stats_api_key, value: "{{ monarc_ghcr_stats_api_key }}"}
+  when: monarc_ghcr_stats_enabled | bool
+  no_log: true
+  diff: false
+
+- name: Create the statistics database bind mount
+  ansible.builtin.file:
+    path: "{{ monarc_ghcr_data_directory | dirname }}/database/{{ monarc_ghcr_data_directory | basename }}-stats"
+    state: directory
+    mode: '0700'
+  when: monarc_ghcr_stats_enabled | bool and monarc_ghcr_data_directory | length > 0
+
 - name: Render the image deployment and application configuration
   ansible.builtin.template:
     src: "{{ item.src }}"
@@ -215,6 +239,15 @@
     mode: '0600'
   loop: [bo, fo]
   when: monarc_ghcr_proxy_network | length > 0
+  no_log: true
+  diff: false
+
+- name: Render statistics configuration without exposing credentials
+  ansible.builtin.template:
+    src: stats.py.j2
+    dest: "{{ monarc_ghcr_directory }}/config/stats.py"
+    mode: '0600'
+  when: monarc_ghcr_stats_enabled | bool
   no_log: true
   diff: false
 
@@ -242,7 +275,7 @@
     src: "{{ item }}"
     dest: "{{ monarc_ghcr_directory }}/scripts/{{ item }}"
     mode: '0644'
-  loop: [initialize.php, start.sh]
+  loop: "{{ ['initialize.php', 'start.sh'] + (['stats-init.py'] if monarc_ghcr_stats_enabled | bool else []) }}"
 
 - name: Validate Compose configuration without displaying secrets
   ansible.builtin.command:
@@ -252,7 +285,7 @@
 
 - name: Start the private database
   ansible.builtin.command:
-    argv: "{{ monarc_ghcr_compose + ['up', '-d', '--wait', '--wait-timeout', monarc_ghcr_wait_timeout | string, 'db'] }}"
+    argv: "{{ monarc_ghcr_compose + ['up', '-d', '--wait', '--wait-timeout', monarc_ghcr_wait_timeout | string, 'db'] + (['stats-db'] if monarc_ghcr_stats_enabled | bool else []) }}"
   register: _monarc_db_up
   changed_when: "'Started' in _monarc_db_up.stderr or 'Created' in _monarc_db_up.stderr or 'Recreated' in _monarc_db_up.stderr"
 
@@ -270,6 +303,20 @@
   when: _monarc_deploy_changed and monarc_ghcr_phase == 'deploy'
   changed_when: true
   no_log: true
+
+- name: Initialize or migrate statistics and its FrontOffice client
+  ansible.builtin.command:
+    argv: "{{ monarc_ghcr_compose + ['run', '--rm', '--no-deps', 'stats-init'] }}"
+  when: monarc_ghcr_stats_enabled | bool and _monarc_deploy_changed and monarc_ghcr_phase == 'deploy'
+  changed_when: true
+  no_log: true
+
+- name: Start the initialized statistics service
+  ansible.builtin.command:
+    argv: "{{ monarc_ghcr_compose + ['up', '-d', '--wait', '--wait-timeout', monarc_ghcr_wait_timeout | string, 'stats-service'] }}"
+  register: _monarc_stats_up
+  changed_when: "'Started' in _monarc_stats_up.stderr or 'Created' in _monarc_stats_up.stderr or 'Recreated' in _monarc_stats_up.stderr"
+  when: monarc_ghcr_stats_enabled | bool and monarc_ghcr_phase == 'deploy'
 
 - name: Start the initialized application images
   ansible.builtin.command:

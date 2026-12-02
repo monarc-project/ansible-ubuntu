@@ -1,6 +1,6 @@
 # Deploy FrontOffice and BackOffice GHCR images
 
-For the formation/stage layout with a containerised RPX, BO under `/bo/` and a
+For two pairs sharing a containerised RPX, with BO under `/bo/` and a
 manual database restore phase, use [the site playbook](site/README.md).
 
 This separate playbook installs one linked FO/BO pair on Ubuntu 26.04 or 24.04.
@@ -22,10 +22,10 @@ image preflight rejects older images before stopping an existing pair.
 
 ## 1. Publish and select the application images
 
-Merge/push the release workflow changes and publish a GitHub release for the
-approved tag in each app repository. Pushing tags alone does not publish images. Both release workflows build the prepared application
-before publishing `ghcr.io/monarc-project/monarcappfo` or `monarcappbo`.
-The new BO image publisher must run before its image can be deployed.
+Publish a GitHub release for the approved tag in each app repository. Pushing
+tags alone does not publish production images. Both release workflows build the
+prepared application before publishing `ghcr.io/monarc-project/monarcappfo` or
+`monarcappbo`.
 
 Use the exact published tag or, preferably, the manifest digest shown by GHCR.
 Do not assume an application package version already has a corresponding image.
@@ -34,6 +34,7 @@ For example, inspect your actual published tag:
 ```bash
 docker buildx imagetools inspect ghcr.io/monarc-project/monarcappfo:YOUR_RELEASE_TAG
 docker buildx imagetools inspect ghcr.io/monarc-project/monarcappbo:YOUR_RELEASE_TAG
+docker buildx imagetools inspect ghcr.io/monarc-project/stats-service:v0.6.0
 ```
 
 Record `ghcr.io/monarc-project/monarcappfo@sha256:...` and the matching BO reference
@@ -65,7 +66,7 @@ chmod 600 secrets/ghcr/*.yml
 ```
 
 Edit those copies. Use one inventory host for the server. Choose the new pair's
-two domains and image references; leave the manual pair's paths and credentials
+two domains and image references; leave other deployments' paths and credentials
 out of this inventory. Set five distinct random passwords, for example by running
 `openssl rand -hex 24` separately for each value. Initial administrator passwords
 must contain 32–72 non-space printable ASCII characters. Encrypt the completed secrets file:
@@ -196,7 +197,57 @@ password variable after installation does not reset existing users' passwords.
 Named volumes belong to this Compose project. Do not use `down --volumes` on an
 installation you want to keep. Application code is always supplied by the images;
 no source checkout, `update-all.sh`, Composer or npm run on the server. Optional
-statistics services are not part of this FO/BO playbook.
+statistics can be enabled with the standalone image as described below.
+
+## Optional statistics service
+
+The role supports `ghcr.io/monarc-project/stats-service:v0.6.0`. This image bundles
+the application and dependencies and serves it with Gunicorn on internal port
+5000; it does not clone source or install packages on the server. Its published
+manifest currently contains only linux/amd64, so enabling stats requires x86-64.
+The development `monarcappfo-stats` wrapper is not accepted by this role.
+
+In your private `vars.yml`, set:
+
+```yaml
+monarc_ghcr_stats_enabled: true
+monarc_ghcr_stats_image: ghcr.io/monarc-project/stats-service:v0.6.0
+```
+
+For an immutable pin, the inspected v0.6.0 manifest is
+`ghcr.io/monarc-project/stats-service@sha256:95c6929b51f51c21ee65a811854654bba90c7b95a01c9b12a7a82bb834599c5b`.
+Set three independent random values of 32–100 characters in your encrypted Vault
+file: `monarc_ghcr_stats_db_password`, `monarc_ghcr_stats_secret_key`, and
+`monarc_ghcr_stats_api_key`. Configuration reads the database password and Flask
+key from Compose secrets. The generated FO PHP configuration uses the same API
+token as the dedicated non-administrator `monarc-frontoffice` stats client.
+
+The role adds a private PostgreSQL 15 service with persistent storage. The
+prepare phase starts its database only; deploy initializes an empty schema or
+runs existing migrations, synchronizes the client, and starts the checked stats
+service before FO. Migration failures stop deployment. Upgrades dump the existing
+stats database into the deployment backup directory; include these dumps in your
+existing off-server backup process. Rotate an existing PostgreSQL user's password
+separately before changing `monarc_ghcr_stats_db_password` in Vault.
+
+FO accesses `http://stats-service:5000`. The dashboard binds only to localhost
+port `18585` (override `monarc_ghcr_stats_port`). Public stats DNS, TLS and reverse
+proxy routes remain operator-managed; set `monarc_ghcr_stats_public_url` to the
+public URL if exposed. In the shared-proxy site layout, stats has no published
+host port and is available on the proxy network as `<project>-stats:5000`.
+
+Statistics collection remains manual unless you configure a schedule. Run it in
+the deployed FO service with the deployment's Compose command:
+
+```bash
+docker compose --project-directory /opt/monarc-ansible \
+  -f /opt/monarc-ansible/compose.yml exec -T fo ./bin/console monarc:collect-stats
+```
+
+For the site playbook, enable stats per pair with `stats_enabled`
+and `stats_image`; place `stats_db_password`, `stats_secret_key`, and
+`stats_api_key` under that pair in `monarc_site_secrets`. An optional
+`stats_public_url` supplies its externally managed dashboard URL.
 
 For controller/platform prerequisites, see the
 [Ansible support matrix](https://docs.ansible.com/projects/ansible/latest/reference_appendices/release_and_maintenance.html)

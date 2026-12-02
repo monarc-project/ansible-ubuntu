@@ -8,7 +8,7 @@ x-application: &application
 {% if monarc_ghcr_https_proxy | length > 0 %}
     http_proxy: {{ monarc_ghcr_http_proxy | to_json }}
     https_proxy: {{ monarc_ghcr_https_proxy | to_json }}
-    no_proxy: {{ monarc_ghcr_no_proxy | to_json }}
+    no_proxy: {{ (monarc_ghcr_no_proxy ~ (',stats-service,stats-db' if monarc_ghcr_stats_enabled | bool else '')) | to_json }}
 {% endif %}
   entrypoint: [/bin/bash, /deployment/start.sh]
   healthcheck:
@@ -41,6 +41,10 @@ services:
       retries: 30
     logging:
       driver: local
+{% endif %}
+
+{% if monarc_ghcr_stats_enabled | bool and 'fo' in (selected_offices | default(['bo', 'fo'])) %}
+{% include 'stats-services.yml.j2' %}
 {% endif %}
 
 {% for office in selected_offices | default(['bo', 'fo']) %}
@@ -112,16 +116,26 @@ services:
     secrets: [db_admin_password, {{ office }}_admin_password]
 {% endfor %}
 
-{% if 'bo' in (selected_offices | default(['bo', 'fo'])) %}
-{% if not monarc_ghcr_data_directory %}
+{% set has_bo = 'bo' in (selected_offices | default(['bo', 'fo'])) %}
+{% set has_stats = monarc_ghcr_stats_enabled | bool and 'fo' in (selected_offices | default(['bo', 'fo'])) %}
+{% if (has_bo and not monarc_ghcr_data_directory) or has_stats %}
 volumes:
+{% if has_bo and not monarc_ghcr_data_directory %}
   database:
   bo_data:
   fo_data:
   bo_captcha:
   fo_captcha:
 {% endif %}
+{% if has_stats %}
+{% if not monarc_ghcr_data_directory %}
+  stats_database:
+{% endif %}
+  stats_logs:
+{% endif %}
+{% endif %}
 
+{% if has_bo %}
 networks:
   default:
 {% if monarc_ghcr_proxy_network %}
@@ -129,12 +143,24 @@ networks:
     external: true
     name: {{ monarc_ghcr_proxy_network }}
 {% endif %}
+{% endif %}
 
+{% if has_bo or has_stats %}
 secrets:
+{% if has_bo %}
   db_admin_password:
     file: ./secrets/db_admin_password
   bo_admin_password:
     file: ./secrets/bo_admin_password
   fo_admin_password:
     file: ./secrets/fo_admin_password
+{% endif %}
+{% if has_stats %}
+  stats_db_password:
+    file: ./secrets/stats_db_password
+  stats_secret_key:
+    file: ./secrets/stats_secret_key
+  stats_api_key:
+    file: ./secrets/stats_api_key
+{% endif %}
 {% endif %}

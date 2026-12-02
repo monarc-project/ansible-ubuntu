@@ -5,7 +5,7 @@
 - name: Show the site plan
   ansible.builtin.debug:
     msg:
-      - "Phase {{ monarc_site_phase }}: formation and stage each have a separate MariaDB container."
+      - "Phase {{ monarc_site_phase }}: {{ monarc_site_pairs | map(attribute='name') | join(', ') }} each have a separate MariaDB container."
       - "Apache RPX serves each FO at / and its BO at /bo/."
       - "Preparation starts databases only; import all six schemas before deploy with restore mode."
   when: ansible_check_mode

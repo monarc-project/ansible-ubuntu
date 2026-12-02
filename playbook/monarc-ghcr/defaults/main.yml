@@ -13,6 +13,16 @@ monarc_ghcr_http_proxy: ''
 monarc_ghcr_https_proxy: ''
 monarc_ghcr_no_proxy: localhost,127.0.0.1,::1,db
 monarc_ghcr_database_image: mariadb:10.11
+monarc_ghcr_stats_enabled: false
+monarc_ghcr_stats_image: ghcr.io/monarc-project/stats-service:v0.6.0
+monarc_ghcr_stats_database_image: postgres:15
+monarc_ghcr_stats_database: statsservice
+monarc_ghcr_stats_user: statsservice
+monarc_ghcr_stats_port: 18585
+monarc_ghcr_stats_public_url: "http://localhost:{{ monarc_ghcr_stats_port }}"
+monarc_ghcr_stats_db_password: ''
+monarc_ghcr_stats_secret_key: ''
+monarc_ghcr_stats_api_key: ''
 monarc_ghcr_common_database: ansible_common
 monarc_ghcr_bo_database: ansible_master
 monarc_ghcr_fo_database: ansible_cli

@@ -1,0 +1,27 @@
+"""Managed configuration for the standalone stats-service image."""
+import base64
+from pathlib import Path
+
+from sqlalchemy.engine import URL
+
+from instance.docker import *
+
+INSTANCE_URL = base64.b64decode('{{ monarc_ghcr_stats_public_url | b64encode }}').decode()
+ADMIN_EMAIL = base64.b64decode('{{ monarc_ghcr_email_from | b64encode }}').decode()
+FIX_PROXY = True
+SECRET_KEY = Path('/run/secrets/stats_secret_key').read_text()
+DATABASE_NAME = '{{ monarc_ghcr_stats_database }}'
+DB_CONFIG_DICT = {
+    'host': 'stats-db',
+    'port': 5432,
+    'user': '{{ monarc_ghcr_stats_user }}',
+    'password': Path('/run/secrets/stats_db_password').read_text(),
+}
+SQLALCHEMY_DATABASE_URI = URL.create(
+    'postgresql+psycopg2',
+    host=DB_CONFIG_DICT['host'],
+    port=DB_CONFIG_DICT['port'],
+    username=DB_CONFIG_DICT['user'],
+    password=DB_CONFIG_DICT['password'],
+    database=DATABASE_NAME,
+).render_as_string(hide_password=False)

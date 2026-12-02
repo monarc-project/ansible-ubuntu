@@ -26,7 +26,7 @@ class SiteDeploymentTest(unittest.TestCase):
         cls.environment = cls.fixture.environment
         cls.network = cls.fixture.values['monarc_ghcr_project'] + '-proxy'
         cls.pairs = []
-        for name in ['formation', 'stage']:
+        for name in ['site-a', 'site-b']:
             path = cls.directory / name
             for subdirectory in ['config', 'scripts', 'secrets', 'backups']:
                 (path / subdirectory).mkdir(parents=True, exist_ok=True)
@@ -39,11 +39,11 @@ class SiteDeploymentTest(unittest.TestCase):
                 'monarc_ghcr_bo_path': '/bo',
                 'monarc_ghcr_fo_domain': name + '.monarc.test',
                 'monarc_ghcr_bo_domain': name + '.monarc.test',
-                'monarc_ghcr_common_database': 'monarc_common' if name == 'formation' else 'monarc_dev_common',
-                'monarc_ghcr_fo_database': 'monarc_cli' if name == 'formation' else 'monarc_dev',
-                'monarc_ghcr_bo_database': 'monarc_master' if name == 'formation' else 'monarc_dev_master',
-                'monarc_ghcr_fo_user': name + '_fo',
-                'monarc_ghcr_bo_user': name + '_bo',
+                'monarc_ghcr_common_database': name.replace('-', '_') + '_common',
+                'monarc_ghcr_fo_database': name.replace('-', '_') + '_fo',
+                'monarc_ghcr_bo_database': name.replace('-', '_') + '_bo',
+                'monarc_ghcr_fo_user': name.replace('-', '_') + '_fo',
+                'monarc_ghcr_bo_user': name.replace('-', '_') + '_bo',
             }
             for office in ['fo', 'bo']:
                 for leaf in ['data', 'captcha']:
@@ -125,16 +125,33 @@ class SiteDeploymentTest(unittest.TestCase):
                 'fo_user': p['values']['monarc_ghcr_fo_user'], 'bo_user': p['values']['monarc_ghcr_bo_user']})
             credentials[p['name']] = {name: secrets.token_hex(24) for name in [
                 'db_admin_password', 'fo_db_password', 'bo_db_password', 'fo_admin_password', 'bo_admin_password']}
-        for overrides, valid in [({}, True), ({'monarc_site_phase': 'destroy'}, False),
+        existing_pairs = [{**pair, 'name': name}
+                          for pair, name in zip(pairs, ['formation', 'stage'])]
+        existing_credentials = {pair['name']: credentials[original['name']]
+                                for pair, original in zip(existing_pairs, pairs)}
+        for overrides, valid in [({}, True),
+                                 ({'monarc_site_pairs': existing_pairs,
+                                   'monarc_site_secrets': existing_credentials}, True),
+                                 ({'monarc_site_phase': 'destroy'}, False),
                                  ({'monarc_site_directory': '/tmp/unmanaged'}, False),
-                                 ({'monarc_site_pairs': [pairs[0], pairs[0]]}, False)]:
+                                 ({'monarc_site_pairs': [pairs[0], pairs[0]]}, False),
+                                 ({'monarc_site_pairs': [pairs[0], {**pairs[1], 'name': pairs[0]['name']}]}, False),
+                                 ({'monarc_site_pairs': [pairs[0], {**pairs[1], 'name': '../escape'}]}, False)]:
             values = {'monarc_site_pairs': pairs, 'monarc_site_secrets': credentials,
                       'monarc_site_email': 'admin@monarc.test',
                       'ansible_facts': {'distribution': 'Ubuntu', 'distribution_version': '26.04', 'architecture': 'aarch64'},
                       **overrides}
             play = [{'hosts': 'localhost', 'connection': 'local', 'gather_facts': False,
+                     'vars_files': [str(SITE / 'defaults/main.yml')],
                      'vars': values,
-                     'tasks': [{'ansible.builtin.include_role': {'name': 'monarc-ghcr-site', 'tasks_from': 'validate'}}]}]
+                     'tasks': [
+                         {'ansible.builtin.include_role': {'name': 'monarc-ghcr-site', 'tasks_from': 'validate'}},
+                         {'ansible.builtin.assert': {'that': [
+                             "'monarc-' ~ item.name ~ '-fo' in monarc_site_no_proxy.split(',')",
+                             "'monarc-' ~ item.name ~ '-bo' in monarc_site_no_proxy.split(',')",
+                             "'db' in monarc_site_no_proxy.split(',')",
+                         ]}, 'loop': '{{ monarc_site_pairs }}'},
+                     ]}]
             path = self.directory / 'site-preflight.json'
             path.write_text(json.dumps(play))
             result = command('ansible-playbook', '-i', 'localhost,', str(path),

@@ -10,24 +10,38 @@ monarc_site_https_proxy: ''
 # monarc_site_apache_image: httpd@sha256:...
 # monarc_site_certbot_image: certbot/certbot@sha256:...
 
+# Choose two distinct pair names; use the same keys in site-vault.yml.
+# Names also determine the deployment directories, Compose projects and aliases.
 monarc_site_pairs:
-  - name: formation
-    domain: formation.monarc.lu
+  - name: site-a
+    domain: site-a.example.com
+    fo_image: ghcr.io/monarc-project/monarcappfo@sha256:REPLACE_WITH_APPROVED_DIGEST
+    bo_image: ghcr.io/monarc-project/monarcappbo@sha256:REPLACE_WITH_APPROVED_DIGEST
+    # Optional on x86-64 hosts; requires the three matching Vault entries.
+    # stats_enabled: true
+    # stats_image: ghcr.io/monarc-project/stats-service:v0.6.0
+    # stats_public_url: https://stats.example.com
+    initialization_mode: restore
+    common_database: site_a_common
+    fo_database: site_a_fo
+    bo_database: site_a_bo
+    fo_user: site_a_fo
+    bo_user: site_a_bo
+    smtp_host: smtp.example.org
+    smtp_port: 587
+    smtp_tls: tls
+    smtp_username: monarc@example.org
+  - name: site-b
+    domain: site-b.example.com
     fo_image: ghcr.io/monarc-project/monarcappfo@sha256:REPLACE_WITH_APPROVED_DIGEST
     bo_image: ghcr.io/monarc-project/monarcappbo@sha256:REPLACE_WITH_APPROVED_DIGEST
     initialization_mode: restore
-    common_database: monarc_common
-    fo_database: monarc_cli
-    bo_database: monarc_master
-    fo_user: formation_fo
-    bo_user: formation_bo
-  - name: stage
-    domain: stage.monarc.lu
-    fo_image: ghcr.io/monarc-project/monarcappfo@sha256:REPLACE_WITH_APPROVED_DIGEST
-    bo_image: ghcr.io/monarc-project/monarcappbo@sha256:REPLACE_WITH_APPROVED_DIGEST
-    initialization_mode: restore
-    common_database: monarc_dev_common
-    fo_database: monarc_dev
-    bo_database: monarc_dev_master
-    fo_user: stage_fo
-    bo_user: stage_bo
+    common_database: site_b_common
+    fo_database: site_b_fo
+    bo_database: site_b_bo
+    fo_user: site_b_fo
+    bo_user: site_b_bo
+    smtp_host: smtp.example.org
+    smtp_port: 587
+    smtp_tls: tls
+    smtp_username: monarc@example.org

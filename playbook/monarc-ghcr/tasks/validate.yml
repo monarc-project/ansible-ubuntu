@@ -43,6 +43,36 @@
     - "{{ monarc_ghcr_bo_user }}"
     - "{{ monarc_ghcr_fo_user }}"
 
+- name: Validate the optional standalone statistics deployment
+  ansible.builtin.assert:
+    that:
+      - ansible_facts['architecture'] == 'x86_64'
+      - monarc_ghcr_stats_image is match('^ghcr\.io/monarc-project/stats-service(:v[0-9][a-zA-Z0-9._-]*|@sha256:[a-f0-9]{64})$')
+      - monarc_ghcr_stats_database_image is match('^postgres(:15(\.[0-9]+)?|@sha256:[a-f0-9]{64})$')
+      - monarc_ghcr_stats_database is match('^[a-z][a-z0-9_]{1,47}$')
+      - monarc_ghcr_stats_user is match('^[a-z][a-z0-9_]{1,47}$')
+      - monarc_ghcr_stats_port | int > 1024
+      - monarc_ghcr_stats_port | int < 65536
+      - monarc_ghcr_stats_port | int not in [monarc_ghcr_fo_port | int, monarc_ghcr_bo_port | int]
+      - monarc_ghcr_stats_public_url is match('^https?://[^\s]+$')
+    fail_msg: Use the standalone stats-service release image on x86-64, PostgreSQL 15, and a distinct local port. Published v0.6.0 has no ARM64 image.
+  when: monarc_ghcr_stats_enabled | bool
+
+- name: Require independent statistics credentials
+  ansible.builtin.assert:
+    that:
+      - item | length >= 32
+      - item | length <= 100
+      - not item.startswith('REPLACE_')
+      - "'\n' not in item and '\r' not in item"
+      - ([monarc_ghcr_stats_db_password, monarc_ghcr_stats_secret_key, monarc_ghcr_stats_api_key] | unique | length) == 3
+  loop:
+    - "{{ monarc_ghcr_stats_db_password }}"
+    - "{{ monarc_ghcr_stats_secret_key }}"
+    - "{{ monarc_ghcr_stats_api_key }}"
+  when: monarc_ghcr_stats_enabled | bool
+  no_log: true
+
 - name: Require separate schemas, users and strong initial credentials
   ansible.builtin.assert:
     that:

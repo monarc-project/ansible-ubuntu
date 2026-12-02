@@ -1,0 +1,57 @@
+---
+- name: Check for an existing statistics database password
+  ansible.builtin.stat:
+    path: "{{ monarc_ghcr_directory }}/secrets/stats_db_password"
+  register: _monarc_stats_secret
+
+- name: Read the existing statistics database password
+  ansible.builtin.slurp:
+    src: "{{ monarc_ghcr_directory }}/secrets/stats_db_password"
+  register: _monarc_existing_stats_secret
+  when: _monarc_stats_secret.stat.exists
+  no_log: true
+
+- name: Prevent an uncoordinated PostgreSQL password change
+  ansible.builtin.assert:
+    that: (_monarc_existing_stats_secret.content | b64decode) == monarc_ghcr_stats_db_password
+    fail_msg: Rotate the existing PostgreSQL user's password separately before changing its deployment secret.
+  when: _monarc_stats_secret.stat.exists
+  no_log: true
+
+- name: Pull statistics images before changing running services
+  ansible.builtin.command:
+    argv: [docker, image, pull, "{{ item }}"]
+  loop: ["{{ monarc_ghcr_stats_database_image }}", "{{ monarc_ghcr_stats_image }}"]
+  when: _monarc_deploy_changed
+  changed_when: true
+
+- name: Verify the standalone statistics image contract
+  ansible.builtin.command:
+    argv:
+      - docker
+      - run
+      - --rm
+      - --network
+      - none
+      - --entrypoint
+      - python
+      - "{{ monarc_ghcr_stats_image }}"
+      - -c
+      - "from pathlib import Path; import gunicorn; import flask_migrate; assert Path('/app/app.py').is_file(); assert Path('/app/instance/docker.py').is_file(); assert Path('/app/migrations').is_dir()"
+  when: _monarc_deploy_changed
+  changed_when: false
+
+- name: Stop statistics before its managed upgrade
+  ansible.builtin.command:
+    argv: "{{ monarc_ghcr_compose + ['stop', 'stats-service'] }}"
+  when: _monarc_previous.stat.exists and _monarc_stats_secret.stat.exists and _monarc_deploy_changed
+  changed_when: true
+
+- name: Back up the existing statistics database before migration
+  ansible.builtin.shell: >-
+    umask 077;
+    {{ (monarc_ghcr_compose + ['exec', '-T', 'stats-db', 'pg_dump', '-U', monarc_ghcr_stats_user, '-d', monarc_ghcr_stats_database, '-Fc']) | map('quote') | join(' ') }}
+    > {{ (monarc_ghcr_backup_directory ~ '/stats-' ~ now(utc=true, fmt='%Y%m%d-%H%M%S') ~ '.dump') | quote }}
+  when: _monarc_previous.stat.exists and _monarc_stats_secret.stat.exists and _monarc_deploy_changed
+  changed_when: true
+  no_log: true

@@ -50,12 +50,16 @@ class GhcrDeploymentTest(unittest.TestCase):
             'monarc_ghcr_bo_certificate': '/tmp/test.crt',
             'monarc_ghcr_bo_certificate_key': '/tmp/test.key',
         }
+        cls.values.update(getattr(cls, 'extra_values', {}))
         for name in ['config', 'scripts', 'secrets', 'backups']:
             (cls.directory / name).mkdir()
-        for name in ['initialize.php', 'start.sh']:
+        for name in ['initialize.php', 'start.sh', 'stats-init.py']:
             shutil.copyfile(ROLE / 'files' / name, cls.directory / 'scripts' / name)
         for name in ['db_admin_password', 'bo_admin_password', 'fo_admin_password']:
             (cls.directory / 'secrets' / name).write_text(cls.values['monarc_ghcr_' + name])
+        if cls.values.get('monarc_ghcr_stats_enabled'):
+            for name in ['stats_db_password', 'stats_secret_key', 'stats_api_key']:
+                (cls.directory / 'secrets' / name).write_text(cls.values['monarc_ghcr_' + name])
         cls.render()
 
     @classmethod
@@ -72,6 +76,10 @@ class GhcrDeploymentTest(unittest.TestCase):
                 'src': str(ROLE / 'templates/apache.conf.j2'),
                 'dest': str(cls.directory / (office + '.conf')), 'mode': '0644'},
                 'vars': {'item': office}})
+        if cls.values.get('monarc_ghcr_stats_enabled'):
+            tasks.append({'ansible.builtin.template': {
+                'src': str(ROLE / 'templates/stats.py.j2'),
+                'dest': str(cls.directory / 'config/stats.py'), 'mode': '0600'}})
         tasks.append({'ansible.builtin.include_role': {'name': 'monarc-ghcr', 'tasks_from': 'fingerprint'}})
         play = [{'hosts': 'localhost', 'connection': 'local', 'gather_facts': False,
                  'vars_files': [str(ROLE / 'defaults/main.yml')],

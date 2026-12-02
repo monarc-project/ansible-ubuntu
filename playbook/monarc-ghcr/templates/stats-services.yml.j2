@@ -1,0 +1,70 @@
+  stats-db:
+    image: {{ monarc_ghcr_stats_database_image | to_json }}
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: {{ monarc_ghcr_stats_database | to_json }}
+      POSTGRES_USER: {{ monarc_ghcr_stats_user | to_json }}
+      POSTGRES_PASSWORD_FILE: /run/secrets/stats_db_password
+    secrets: [stats_db_password]
+    volumes:
+{% if monarc_ghcr_data_directory %}
+      - {{ (monarc_ghcr_data_directory | dirname) ~ '/database/' ~ (monarc_ghcr_data_directory | basename) ~ '-stats' }}:/var/lib/postgresql/data
+{% else %}
+      - stats_database:/var/lib/postgresql/data
+{% endif %}
+    healthcheck:
+      test: [CMD, pg_isready, -U, {{ monarc_ghcr_stats_user | to_json }}, -d, {{ monarc_ghcr_stats_database | to_json }}]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+    logging:
+      driver: local
+
+  stats-service:
+    image: {{ monarc_ghcr_stats_image | to_json }}
+    restart: unless-stopped
+    environment:
+      STATS_CONFIG: ansible.py
+      DEBUG: '0'
+{% if monarc_ghcr_https_proxy | length > 0 %}
+      http_proxy: {{ monarc_ghcr_http_proxy | to_json }}
+      https_proxy: {{ monarc_ghcr_https_proxy | to_json }}
+      no_proxy: {{ (monarc_ghcr_no_proxy ~ ',stats-service,stats-db') | to_json }}
+{% endif %}
+    command: [gunicorn, --chdir, /app, --workers, '2', --bind, '0.0.0.0:5000', 'app:application']
+{% if monarc_ghcr_proxy_network %}
+    networks:
+      default:
+      proxy:
+        aliases: [{{ monarc_ghcr_project }}-stats]
+{% else %}
+    ports:
+      - "127.0.0.1:{{ monarc_ghcr_stats_port }}:5000"
+{% endif %}
+    volumes:
+      - ./config/stats.py:/app/instance/ansible.py:ro
+      - stats_logs:/app/var
+    secrets: [stats_db_password, stats_secret_key]
+    depends_on:
+      stats-db:
+        condition: service_healthy
+    healthcheck:
+      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:5000/about.json', timeout=5).close()"]
+      interval: 5s
+      timeout: 10s
+      retries: 30
+    logging:
+      driver: local
+
+  stats-init:
+    image: {{ monarc_ghcr_stats_image | to_json }}
+    profiles: [initialize]
+    environment:
+      STATS_CONFIG: ansible.py
+    entrypoint: [python, /deployment/stats-init.py]
+    volumes:
+      - ./config/stats.py:/app/instance/ansible.py:ro
+      - ./scripts/stats-init.py:/deployment/stats-init.py:ro
+      - stats_logs:/app/var
+    secrets: [stats_db_password, stats_secret_key, stats_api_key]
+

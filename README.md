@@ -1,6 +1,6 @@
-# Ansible playbook for MONARC deployement
+# Ansible playbook for MONARC deployment
 
-For formation and stage on one server with a containerised Apache RPX, BO under
+For two linked FO/BO pairs on one server with a containerised Apache RPX, BO under
 `/bo/`, automatic certificates and manual database restoration, use the
 [server-side paired deployment guide](ghcr/site/README.md).
 
@@ -121,13 +121,14 @@ ansible_python_interpreter=/usr/bin/python3
 http_proxy="http://fqdn:3128/"
 https_proxy="http://fqdn:3128/"
 # docker config for statsservice
-docker_config_bip="100.100.0.1/22"
+# Choose an unused private subnet for your environment.
+docker_config_bip="172.30.0.1/24"
 docker_config_proxy="{{ http_proxy }}"
 
 [monarc:vars]
 env_prefix=""
-publicHost="my.monarc.lu"
-master="monarc-master.internal.monarc.lu"
+publicHost="monarc.example.com"
+master="bo.internal.example.com"
 monarc_statsservice_admin_token="<secret>"
 monarc_statsservice_secret_key="<secret>"
 monarc_statsservice_url="https://{{ publicHost }}/dashboard"
@@ -145,16 +146,16 @@ bourlalias="monarcbo"
 
 # front office systems
 [dev]
-monarc-fo1.internal.monarc.lu
-monarc-fo2.internal.monarc.lu
+fo1.internal.example.com
+fo2.internal.example.com
 
 # master / back office
 [master]
-monarc-master.internal.monarc.lu monarc_sql_password="<secret>"
+bo.internal.example.com monarc_sql_password="<secret>"
 
 # public facing reverse proxy
 [rpx]
-monarc-rpx.internal.monarc.lu
+rpx.internal.example.com
 
 [monarc:children]
 rpx
@@ -167,7 +168,7 @@ A good test for connectivity and Ansible configuration would be to call
 `ansible -m ping`; you should get an answer from all the FrontOffice servers,
 the BackOffice and reverse proxy (rpx).
 
-In the section ``[dev]``, ``monarc-fo1.internal.monarc.lu`` should be resolved
+In the section ``[dev]``, ``fo1.internal.example.com`` should be resolved
 by the internal DNS. It is the internal name of the FrontOffice server. Same
 for the other servers. If you can not change the internal DNS, it is possible
 to handle this thanks to the file ``/etc/hosts`` of the system.
@@ -198,59 +199,19 @@ Adding/removing a client to/from the Ansible inventory can be done with the
 script `update.sh` via cron as the user `ansible`.
 
 ```bash
-ansible@CFG:~$ crontal -l
-0 *  * * *  /home/ansible/ansible-ubuntu/playbook/update.sh /home/ansible/ansible-ubuntu/playbook/ $BO_ADDRESS `which ansible-playbook` `which python3`
+crontab -e
 ```
 
-Optionally as a fourth argument you can specify the Python executable
-(environment) to use.
-This is an example. Below is a real world example:
+Use the paths to your checkout and virtual environment, and the BackOffice's
+internal DNS name or address. For example:
 
 ```bash
-ansible@monarc2-conf:~/ansible-ubuntu$ poetry env info
-
-Virtualenv
-Python:         3.9.12
-Implementation: CPython
-Path:           /home/ansible/.cache/pypoetry/virtualenvs/ansible-ubuntu-EcXl-2U4-py3.9
-Valid:          True
-
-System
-Platform: linux
-OS:       posix
-Python:   /usr
-
-
-
-ansible@monarc2-conf:~/ansible-ubuntu$ crontab -l
-# Edit this file to introduce tasks to be run by cron.
-# 
-# Each task to run has to be defined through a single line
-# indicating with different fields when the task will be run
-# and what command to run for the task
-# 
-# To define the time you can provide concrete values for
-# minute (m), hour (h), day of month (dom), month (mon),
-# and day of week (dow) or use '*' in these fields (for 'any').# 
-# Notice that tasks will be started based on the cron's system
-# daemon's notion of time and timezones.
-# 
-# Output of the crontab jobs (including errors) is sent through
-# email to the user the crontab file belongs to (unless redirected).
-# 
-# For example, you can run a backup of all your user accounts
-# at 5 a.m every week with:
-# 0 5 * * 1 tar -zcf /var/backups/home.tgz /home/
-# 
-# For more information see the manual pages of crontab(5) and cron(8)
-# 
 # m h  dom mon dow   command
-#0 * * * * /home/ansible/ansible-ubuntu/playbook/update.sh /home/ansible/ansible-ubuntu/playbook/ 172.18.13.71 /home/ansible/.cache/pypoetry/virtualenvs/ansible-ubuntu-EcXl-2U4-py3.9/bin/ansible /home/ansible/.cache/pypoetry/virtualenvs/ansible-ubuntu-EcXl-2U4-py3.9/bin/python
+0 * * * * /path/to/ansible-ubuntu/playbook/update.sh /path/to/ansible-ubuntu/playbook/ bo.internal.example.com /path/to/venv/bin/ansible-playbook /path/to/venv/bin/python
 ```
 
-Instead of an IP you can use a name of the BO if it resolves internally.  
-As you can see we have used the full path to the ansible executable. This is
-to be sure that the script will use the correct version of Ansible.
+The fourth argument optionally selects the Python executable. Absolute paths
+ensure the cron job uses the intended Ansible and Python environment.
 
 The frequency of the task defined by cron is up to you.
 

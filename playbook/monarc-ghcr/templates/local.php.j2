@@ -16,6 +16,10 @@ $config['instanceName'] = '{{ monarc_ghcr_bo_domain if office == "bo" else monar
 $config['email']['from'] = base64_decode('{{ monarc_ghcr_email_from | b64encode }}');
 $config['checkVersion'] = false;
 {% if office == 'fo' %}
+{% if monarc_ghcr_stats_enabled | bool %}
+$config['statsApi']['baseUrl'] = 'http://stats-service:5000';
+$config['statsApi']['apiKey'] = base64_decode('{{ monarc_ghcr_stats_api_key | b64encode }}');
+{% endif %}
 $config['import']['uploadFolder'] = '/var/www/html/monarc/data/import/files';
 $config['import']['isBackgroundProcessActive'] = false;
 {% endif %}

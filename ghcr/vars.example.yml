@@ -6,6 +6,13 @@ monarc_ghcr_directory: /opt/monarc-ansible
 monarc_ghcr_fo_image: ghcr.io/monarc-project/monarcappfo@sha256:REPLACE_WITH_DIGEST
 monarc_ghcr_bo_image: ghcr.io/monarc-project/monarcappbo@sha256:REPLACE_WITH_DIGEST
 
+# Optional statistics service. This published v0.6.0 image requires an x86-64 host.
+monarc_ghcr_stats_enabled: false
+monarc_ghcr_stats_image: ghcr.io/monarc-project/stats-service@sha256:95c6929b51f51c21ee65a811854654bba90c7b95a01c9b12a7a82bb834599c5b
+monarc_ghcr_stats_port: 18585
+# Set the external URL if the dashboard is served through your reverse proxy.
+# monarc_ghcr_stats_public_url: https://stats.example.com
+
 monarc_ghcr_fo_domain: fo-ansible.example.com
 monarc_ghcr_bo_domain: bo-ansible.example.com
 monarc_ghcr_fo_port: 18581
