@@ -42,6 +42,7 @@
       # SSLCertificateFile: /etc/path/to/cert.fullchain.pem
       # SSLCertificateKeyFile: /etc/path/to/cert.key
       main_config: |
+        IncludeOptional "{{ monarc_maintenance_conf_directory | default('/etc/apache2/monarc-maintenance') }}/{{ publicHost }}.conf"
         RewriteEngine On
         RewriteCond %{REQUEST_METHOD} !^(GET|POST|PUT|PATCH|DELETE|HEAD)
         RewriteRule .* - [R=405,L]

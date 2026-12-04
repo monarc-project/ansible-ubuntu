@@ -180,13 +180,75 @@ office with the corresponding databases.
 Finally, launch Ansible from the `playbook` directory:
 
 ```bash
-ansible@CFG:~/ansible-ubuntu/playbook$ ansible-playbook --diff monarc.yml
+ansible-playbook monarc.yaml
 ```
 
 Ansible will install and configure the back office, the front office(s) and the
 reverse proxy. Consequently the configuration server should be able to contact
 these servers through SSH. For more details on how to execute Ansible read the
 next section.
+
+### Optional maintenance page during native deployments
+
+Maintenance is off by default. To serve a static HTML page on the existing RPX
+while updating the applications, run from `playbook/`:
+
+```bash
+bash deploy.sh -i ../inventory/ -e monarc_maintenance=true
+```
+
+When using the existing wrapper, pass the same Ansible arguments to it:
+
+```bash
+./cronjob.sh -e monarc_maintenance=true
+```
+
+`cronjob.sh` forwards these arguments through `update.sh` and `deploy.sh` to Ansible.
+Leave them out of the regular cron entry to keep scheduled runs without maintenance. The
+maintenance page covers the Ansible deployment; the wrapper's inventory updates
+before it and delivery-template synchronization afterwards run outside that window.
+
+`deploy.sh` enables maintenance, runs the unchanged FO/BO/RPX deployment sequence,
+and disables maintenance in an exit trap. It evaluates the flag through Ansible;
+without the flag, the maintenance invocations skip their actions. A direct
+`ansible-playbook monarc.yaml` call performs deployment only; use `deploy.sh` or
+`cronjob.sh` for automatic maintenance and cleanup.
+
+RPX returns HTTP **503** with `Retry-After: 300` instead of proxying FO, BO and
+dashboard requests. The page needs no PHP or database connection. ACME challenge
+URLs remain available, and other virtual hosts are unaffected. Ansible checks
+Apache's configuration before each graceful reload. The first use requires the
+MONARC virtual host already installed by the native RPX role.
+
+Normal proxying is restored after deployment finishes, **including an Ansible
+task failure**; the deployment command still reports the failure. This restores
+routing, not application code or databases. If the Ansible process is killed,
+the controller disconnects, or RPX becomes unreachable, automatic cleanup cannot
+be guaranteed. After resolving the interruption, restore routing explicitly:
+
+```bash
+ansible-playbook -i ../inventory/ monarc-maintenance.yaml \
+  -e monarc_maintenance_state=disabled
+```
+
+Use `monarc_maintenance_state=enabled` with the same standalone playbook to enable
+maintenance manually. The standalone playbook requires an explicit state. For
+maintenance across several separate deployment commands, enable it manually,
+run those commands without `monarc_maintenance=true`, then disable it manually.
+
+Include **all RPX hosts** when using `--limit`, for example:
+
+```bash
+bash deploy.sh -i ../inventory/ --tags fo --limit 'dev:rpx' \
+  -e monarc_maintenance=true
+```
+
+This page covers the MONARC domain on RPX, including applications excluded from
+a limited or tagged deployment. It blocks new requests; pause scheduled updates
+and application jobs separately and let active work finish before migrations.
+Check mode does not change maintenance state. Optional inventory variables
+`monarc_maintenance_title`, `monarc_maintenance_message` and
+`monarc_maintenance_retry_after` customize the page and retry interval.
 
 
 

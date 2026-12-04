@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <title>MONARC — {{ monarc_maintenance_title | e }}</title>
+  <style>
+    body { margin: 0; min-height: 100vh; display: grid; place-items: center;
+      background: #f3f5f7; color: #233344; font: 1rem/1.6 system-ui, sans-serif; }
+    main { max-width: 36rem; margin: 1.5rem; padding: 2.5rem;
+      background: white; border-top: 4px solid #236793; border-radius: .4rem; }
+    .brand { color: #236793; font-weight: 700; letter-spacing: .12em; }
+    h1 { font-size: clamp(1.6rem, 5vw, 2.2rem); line-height: 1.2; }
+    p { margin-bottom: 0; }
+  </style>
+</head>
+<body>
+  <main>
+    <span class="brand">MONARC</span>
+    <h1>{{ monarc_maintenance_title | e }}</h1>
+    <p>{{ monarc_maintenance_message | e }}</p>
+  </main>
+</body>
+</html>
