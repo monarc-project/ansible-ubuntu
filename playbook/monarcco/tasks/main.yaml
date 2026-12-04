@@ -4,15 +4,71 @@
   apt:
     update_cache: true
     pkg:
+      - ca-certificates
+      - gpg
       - software-properties-common
     state: present
   become: true
 
 - name: configure the PHP package repository
-  apt_repository:
-    repo: "{{ monarc_php_apt_repository }}"
-    state: present
-    update_cache: true
+  vars:
+    # Keep existing inventories using the old shorthand working without apt-key.
+    _monarc_php_repository: >-
+      {{ 'deb [signed-by=/etc/apt/keyrings/ondrej-php.asc] https://ppa.launchpadcontent.net/ondrej/php/ubuntu '
+         ~ ansible_distribution_release ~ ' main'
+         if monarc_php_apt_repository == 'ppa:ondrej/php' else monarc_php_apt_repository }}
+  block:
+    - name: prepare the scoped PHP PPA signing key
+      when: "'signed-by=/etc/apt/keyrings/ondrej-php.asc' in _monarc_php_repository"
+      block:
+        - name: create the APT keyring directory
+          file:
+            path: /etc/apt/keyrings
+            state: directory
+            owner: root
+            group: root
+            mode: '0755'
+
+        - name: install the PHP package repository key
+          get_url:
+            url: https://keyserver.ubuntu.com/pks/lookup?op=get&options=mr&search=0xB8DC7E53946656EFBCE4C1DD71DAEAAB4AD4CAB6
+            dest: /etc/apt/keyrings/ondrej-php.asc
+            owner: root
+            group: root
+            mode: '0644'
+            timeout: 30
+
+        # Remove only the previous unscoped entries for this PPA. No cache
+        # update runs until the replacement entry and key are both installed.
+        - name: remove legacy PHP PPA source entries
+          apt_repository:
+            repo: "{{ item.0 }} {{ item.1 }} {{ ansible_distribution_release }} main"
+            state: absent
+            update_cache: false
+          loop: "{{ ['deb', 'deb-src'] | product(_monarc_php_legacy_uris) | list }}"
+          vars:
+            _monarc_php_legacy_uris:
+              - http://ppa.launchpad.net/ondrej/php/ubuntu
+              - https://ppa.launchpad.net/ondrej/php/ubuntu
+              - http://ppa.launchpadcontent.net/ondrej/php/ubuntu
+              - https://ppa.launchpadcontent.net/ondrej/php/ubuntu
+
+    - name: add the PHP package repository
+      apt_repository:
+        repo: "{{ _monarc_php_repository }}"
+        filename: "{{ 'ondrej-php' if 'signed-by=/etc/apt/keyrings/ondrej-php.asc' in _monarc_php_repository else omit }}"
+        state: present
+        update_cache: true
+
+    - name: remove the previous role-managed globally trusted PHP key
+      file:
+        path: /etc/apt/trusted.gpg.d/ondrej-php.asc
+        state: absent
+      when: "'signed-by=/etc/apt/keyrings/ondrej-php.asc' in _monarc_php_repository"
+  environment:
+    http_proxy: "{{ http_proxy | default(ansible_env.http_proxy | default(ansible_env.HTTP_PROXY | default(''))) }}"
+    https_proxy: "{{ https_proxy | default(ansible_env.https_proxy | default(ansible_env.HTTPS_PROXY | default(''))) }}"
+    no_proxy: "{{ no_proxy | default(ansible_env.no_proxy | default(ansible_env.NO_PROXY | default(''))) }}"
   when:
     - ansible_distribution == 'Ubuntu'
     - monarc_php_apt_repository | length > 0

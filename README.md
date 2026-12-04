@@ -65,10 +65,22 @@ Ubuntu 20.04; you can use the packaged version or another more recent version
 (from pip, poetry, virtualenv, ...)
 
 The `monarcco` role installs the latest available PHP 8.4 patch, requiring PHP 8.4.28 or later,
-and enables its Apache module explicitly.  On Ubuntu it uses `ppa:ondrej/php`
-by default because Ubuntu 22.04 does not ship PHP 8.4.  Set
+and enables its Apache module explicitly. On Ubuntu it uses the Ondřej PHP PPA
+over HTTPS with an explicit `signed-by` keyring because Ubuntu 22.04 does not ship PHP 8.4. Set
 `monarc_php_apt_repository` to an empty value only if the target already has a
 trusted repository providing the requested PHP 8.4 packages.
+
+For servers using an outbound proxy, set `http_proxy` and `https_proxy` in the
+inventory as shown below. The PHP repository tasks pass these to the remote
+modules, falling back to proxy environment variables collected from the target.
+The role downloads the PPA signing key over HTTPS to
+`/etc/apt/keyrings/ondrej-php.asc` and uses it only for the PHP source entry in
+`/etc/apt/sources.list.d/ondrej-php.list`. This avoids the PPA shorthand's GPG
+keyserver request. Existing unscoped `.list` entries for the PHP PPA are removed
+before the scoped entry is added. The previous role-managed key in
+`/etc/apt/trusted.gpg.d/ondrej-php.asc` is removed after repository setup succeeds.
+An existing inventory override of `ppa:ondrej/php` is automatically translated
+to the scoped source; custom repositories and an empty value remain supported.
 
 Get the playbook for MONARC and install Ansible on the configuration server:
 
