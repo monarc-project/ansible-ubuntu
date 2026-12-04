@@ -82,6 +82,15 @@ before the scoped entry is added. The previous role-managed key in
 An existing inventory override of `ppa:ondrej/php` is automatically translated
 to the scoped source; custom repositories and an empty value remain supported.
 
+PHP extensions are installed with versioned names. Existing generic
+`php-imagick` and `php-apcu` packages can otherwise pull the PPA's default PHP
+version into an upgrade. The role checks that removing those generic packages
+does not remove other packages, then installs their selected-version replacements
+without autoremove. APCu is preserved when it was already installed. The role
+selects `/usr/bin/php8.4` as the default CLI interpreter in manual mode and verifies both that
+default and the versioned executable. Existing PHP versions remain installed;
+review their use before removing them separately.
+
 Get the playbook for MONARC and install Ansible on the configuration server:
 
 ```bash

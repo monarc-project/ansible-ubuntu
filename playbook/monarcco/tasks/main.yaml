@@ -36,6 +36,7 @@
             owner: root
             group: root
             mode: '0644'
+            force: true
             timeout: 30
 
         # Remove only the previous unscoped entries for this PPA. No cache
@@ -88,6 +89,38 @@
     state: present
   become: true
 
+- name: inspect installed PHP packages before upgrading
+  package_facts:
+    manager: auto
+
+- name: replace generic PHP extension packages with versioned packages
+  vars:
+    _monarc_php_generic_extensions: "{{ ['php-imagick', 'php-apcu'] | intersect(ansible_facts.packages.keys() | list) }}"
+  when: _monarc_php_generic_extensions | length > 0
+  become: true
+  block:
+    - name: check removal of generic PHP extension packages
+      command:
+        argv: "{{ ['apt-get', '--simulate', 'remove'] + _monarc_php_generic_extensions }}"
+      environment:
+        LC_ALL: C
+      register: _monarc_php_extension_removal
+      changed_when: false
+      check_mode: false
+
+    - name: require removal to affect only the generic extension packages
+      assert:
+        that:
+          - (_monarc_php_extension_removal.stdout | regex_findall('(?m)^Remv (\S+)') | sort) == (_monarc_php_generic_extensions | sort)
+        fail_msg: Removing the generic PHP extension packages would affect other packages. Review apt-get --simulate remove php-imagick php-apcu before continuing.
+
+    - name: remove generic PHP extension packages without autoremove
+      apt:
+        pkg: "{{ _monarc_php_generic_extensions }}"
+        state: absent
+        autoremove: false
+        purge: false
+
 - name: install the latest patch of the selected PHP version
   apt:
     update_cache: true
@@ -105,8 +138,40 @@
       - "php{{ monarc_php_version }}-zip"
       - "php{{ monarc_php_version }}-curl"
     state: latest
+    install_recommends: false
   become: true
   notify: restart apache
+
+- name: preserve APCu for the selected PHP version when previously installed
+  apt:
+    pkg: "php{{ monarc_php_version }}-apcu"
+    state: latest
+    install_recommends: false
+  when: ansible_facts.packages.keys() | select('match', '^php([0-9]+\.[0-9]+)?-apcu$') | list | length > 0
+  become: true
+  notify: restart apache
+
+- name: select the MONARC PHP version for CLI commands
+  become: true
+  environment:
+    LC_ALL: C
+  block:
+    - name: read the default PHP CLI selection
+      command: update-alternatives --query php
+      register: _monarc_php_cli_alternative
+      changed_when: false
+      check_mode: false
+
+    - name: keep the selected PHP CLI version in manual mode
+      command:
+        argv:
+          - update-alternatives
+          - --set
+          - php
+          - "/usr/bin/php{{ monarc_php_version }}"
+      when: >-
+        'Status: manual' not in _monarc_php_cli_alternative.stdout_lines or
+        ('Value: /usr/bin/php' ~ monarc_php_version) not in _monarc_php_cli_alternative.stdout_lines
 
 - name: find enabled Apache PHP modules
   find:
@@ -147,7 +212,10 @@
 - name: verify the selected PHP 8.4 runtime meets the MONARC minimum patch level
   command:
     argv:
-      - "php{{ monarc_php_version }}"
+      - "{{ item }}"
       - -r
       - "exit(PHP_VERSION_ID >= {{ monarc_php_min_version_id }} && PHP_VERSION_ID < 80500 ? 0 : 1);"
   changed_when: false
+  loop:
+    - "php{{ monarc_php_version }}"
+    - php
