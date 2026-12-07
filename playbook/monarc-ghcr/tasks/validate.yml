@@ -1,0 +1,154 @@
+---
+- name: Validate platform and deployment names
+  ansible.builtin.assert:
+    that:
+      - ansible_version.full is version('2.21', '>=')
+      - lookup('ansible.builtin.config', 'HOST_KEY_CHECKING') | bool
+      - ansible_facts['distribution'] == 'Ubuntu'
+      - ansible_facts['distribution_version'] in ['24.04', '26.04']
+      - ansible_facts['architecture'] in ['x86_64', 'aarch64']
+      - monarc_ghcr_project is match('^[a-z][a-z0-9-]{2,40}$')
+      - monarc_ghcr_directory is match('^(/opt|/var/lib/monarc)/[a-zA-Z0-9_-]+$')
+      - monarc_ghcr_fo_domain is match('^[a-z0-9][a-z0-9.-]+[a-z0-9]$')
+      - monarc_ghcr_bo_domain is match('^[a-z0-9][a-z0-9.-]+[a-z0-9]$')
+      - monarc_ghcr_fo_domain != monarc_ghcr_bo_domain or (monarc_ghcr_bo_path == '/bo' and not monarc_ghcr_manage_apache)
+      - monarc_ghcr_bo_path in ['', '/bo']
+      - monarc_ghcr_phase in ['prepare', 'deploy']
+      - monarc_ghcr_initialization_mode in ['fresh', 'restore']
+      - monarc_ghcr_proxy_network == '' or monarc_ghcr_proxy_network is match('^[a-z][a-z0-9-]+$')
+      - monarc_ghcr_data_directory == '' or monarc_ghcr_data_directory is match('^/var/lib/monarc-data/[a-z][a-z0-9-]+$')
+      - monarc_ghcr_backup_directory is match('^(/opt/[a-zA-Z0-9_-]+/backups|/var/backups/monarc/[a-z][a-z0-9-]+)$')
+      - monarc_ghcr_fo_port | int > 1024
+      - monarc_ghcr_fo_port | int < 65536
+      - monarc_ghcr_bo_port | int > 1024
+      - monarc_ghcr_bo_port | int < 65536
+      - monarc_ghcr_fo_port | int != monarc_ghcr_bo_port | int
+    fail_msg: Use supported Ubuntu and deployment paths; a shared domain requires /bo and the container reverse proxy.
+
+- name: Require explicit GHCR release versions or digests
+  ansible.builtin.assert:
+    that:
+      - monarc_ghcr_fo_image is match('^ghcr\.io/monarc-project/monarcappfo(:v[0-9][a-zA-Z0-9._-]*|@sha256:[a-f0-9]{64})$')
+      - monarc_ghcr_bo_image is match('^ghcr\.io/monarc-project/monarcappbo(:v[0-9][a-zA-Z0-9._-]*|@sha256:[a-f0-9]{64})$')
+    fail_msg: Set published FO/BO version tags or sha256 digests; latest/stage are not deployment pins.
+
+- name: Validate SQL identifiers
+  ansible.builtin.assert:
+    that:
+      - item is match('^[a-z][a-z0-9_]{1,47}$')
+  loop:
+    - "{{ monarc_ghcr_common_database }}"
+    - "{{ monarc_ghcr_bo_database }}"
+    - "{{ monarc_ghcr_fo_database }}"
+    - "{{ monarc_ghcr_bo_user }}"
+    - "{{ monarc_ghcr_fo_user }}"
+
+- name: Validate optional Scenario deployment topology and release
+  ansible.builtin.assert:
+    that:
+      - monarc_ghcr_scenario_image is match('^ghcr\.io/monarc-project/scenario-ui(:v[0-9][a-zA-Z0-9._-]*|@sha256:[a-f0-9]{64})$')
+      - monarc_ghcr_scenario_session_ttl | int > 0
+      - not (monarc_ghcr_scenario_bo_enabled | bool) or monarc_ghcr_bo_path == ''
+    fail_msg: Scenario requires a pinned production image built for /scenario. BO Scenario needs a dedicated root-domain deployment, not /bo; its launcher and UI do not support that prefix.
+  when: monarc_ghcr_scenario_fo_enabled | bool or monarc_ghcr_scenario_bo_enabled | bool
+
+- name: Require independent Scenario bridge credentials
+  ansible.builtin.assert:
+    that:
+      - item.token | length >= 32
+      - not item.token.startswith('REPLACE_')
+      - "'\n' not in item.token and '\r' not in item.token"
+      - not (monarc_ghcr_scenario_fo_enabled | bool and monarc_ghcr_scenario_bo_enabled | bool) or monarc_ghcr_scenario_fo_bridge_token != monarc_ghcr_scenario_bo_bridge_token
+    fail_msg: Supply separate Vault-managed bridge tokens for enabled offices.
+  loop:
+    - {enabled: "{{ monarc_ghcr_scenario_fo_enabled }}", token: "{{ monarc_ghcr_scenario_fo_bridge_token }}"}
+    - {enabled: "{{ monarc_ghcr_scenario_bo_enabled }}", token: "{{ monarc_ghcr_scenario_bo_bridge_token }}"}
+  when: item.enabled | bool
+  no_log: true
+
+- name: Validate the optional standalone statistics deployment
+  ansible.builtin.assert:
+    that:
+      - ansible_facts['architecture'] == 'x86_64'
+      - monarc_ghcr_stats_image is match('^ghcr\.io/monarc-project/stats-service(:v[0-9][a-zA-Z0-9._-]*|@sha256:[a-f0-9]{64})$')
+      - monarc_ghcr_stats_database_image is match('^postgres(:15(\.[0-9]+)?|@sha256:[a-f0-9]{64})$')
+      - monarc_ghcr_stats_database is match('^[a-z][a-z0-9_]{1,47}$')
+      - monarc_ghcr_stats_user is match('^[a-z][a-z0-9_]{1,47}$')
+      - monarc_ghcr_stats_port | int > 1024
+      - monarc_ghcr_stats_port | int < 65536
+      - monarc_ghcr_stats_port | int not in [monarc_ghcr_fo_port | int, monarc_ghcr_bo_port | int]
+      - monarc_ghcr_stats_public_url is match('^https?://[^\s]+$')
+    fail_msg: Use the standalone stats-service release image on x86-64, PostgreSQL 15, and a distinct local port. Published v0.6.0 has no ARM64 image.
+  when: monarc_ghcr_stats_enabled | bool
+
+- name: Require independent statistics credentials
+  ansible.builtin.assert:
+    that:
+      - item | length >= 32
+      - item | length <= 100
+      - not item.startswith('REPLACE_')
+      - "'\n' not in item and '\r' not in item"
+      - ([monarc_ghcr_stats_db_password, monarc_ghcr_stats_secret_key, monarc_ghcr_stats_api_key] | unique | length) == 3
+  loop:
+    - "{{ monarc_ghcr_stats_db_password }}"
+    - "{{ monarc_ghcr_stats_secret_key }}"
+    - "{{ monarc_ghcr_stats_api_key }}"
+  when: monarc_ghcr_stats_enabled | bool
+  no_log: true
+
+- name: Require separate schemas, users and strong initial credentials
+  ansible.builtin.assert:
+    that:
+      - ([monarc_ghcr_common_database, monarc_ghcr_bo_database, monarc_ghcr_fo_database] | unique | length) == 3
+      - monarc_ghcr_bo_user != monarc_ghcr_fo_user
+      - monarc_ghcr_bo_user != 'root'
+      - monarc_ghcr_fo_user != 'root'
+      - item | length >= 32
+      - not item.startswith('REPLACE_')
+      - "'\n' not in item and '\r' not in item"
+  loop:
+    - "{{ monarc_ghcr_db_admin_password }}"
+    - "{{ monarc_ghcr_bo_db_password }}"
+    - "{{ monarc_ghcr_fo_db_password }}"
+    - "{{ monarc_ghcr_bo_admin_password }}"
+    - "{{ monarc_ghcr_fo_admin_password }}"
+  no_log: true
+
+- name: Check the initial administrator password limits
+  ansible.builtin.assert:
+    that:
+      - monarc_ghcr_bo_admin_password is match('^[!-~]{32,72}$')
+      - monarc_ghcr_fo_admin_password is match('^[!-~]{32,72}$')
+      - ([monarc_ghcr_db_admin_password, monarc_ghcr_bo_db_password, monarc_ghcr_fo_db_password, monarc_ghcr_bo_admin_password, monarc_ghcr_fo_admin_password] | unique | length) == 5
+  no_log: true
+
+- name: Check SMTP and optional registry credentials
+  ansible.builtin.assert:
+    that:
+      - monarc_ghcr_smtp_port | int > 0
+      - monarc_ghcr_smtp_port | int < 65536
+      - monarc_ghcr_smtp_tls in ['', 'tls', 'ssl']
+      - monarc_ghcr_smtp_username | length == 0 or (monarc_ghcr_smtp_host | length > 0 and monarc_ghcr_smtp_password | length > 0 and not monarc_ghcr_smtp_password.startswith('REPLACE_'))
+      - monarc_ghcr_registry_username | length == 0 or monarc_ghcr_registry_token | length > 0
+  no_log: true
+
+- name: Check HTTPS certificate files before changing the server
+  ansible.builtin.stat:
+    path: "{{ item }}"
+  loop:
+    - "{{ monarc_ghcr_fo_certificate }}"
+    - "{{ monarc_ghcr_fo_certificate_key }}"
+    - "{{ monarc_ghcr_bo_certificate }}"
+    - "{{ monarc_ghcr_bo_certificate_key }}"
+  register: _monarc_certificates
+  when: monarc_ghcr_manage_apache | bool
+
+- name: Require existing HTTPS certificates
+  ansible.builtin.assert:
+    that: item.stat.exists and item.stat.isreg
+    fail_msg: Obtain the two domains' certificates before deployment, or manage the reverse proxy separately.
+  loop: "{{ _monarc_certificates.results | default([]) }}"
+  when: monarc_ghcr_manage_apache | bool
+  loop_control:
+    label: "{{ item.item }}"
+

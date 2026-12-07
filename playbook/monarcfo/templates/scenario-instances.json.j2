@@ -1,0 +1,11 @@
+[
+{% set selected = [] %}
+{% for client in clients.values() %}
+{% if client.scenario_enabled | default(false) | bool %}
+{% set _ = selected.append({'name': client.name, 'office': 'frontoffice', 'port': client.scenario_ui_port | default(0), 'origin': client.scenario_public_origin | default(''), 'token': client.scenario_bridge_token | default(''), 'session_ttl': client.scenario_session_ttl | default(480)}) %}
+{% endif %}
+{% endfor %}
+{% for instance in selected %}
+{{ instance | to_json }}{{ ',' if not loop.last else '' }}
+{% endfor %}
+]

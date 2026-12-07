@@ -1,0 +1,29 @@
+  scenario-ui-{{ office }}:
+    image: {{ monarc_ghcr_scenario_image | to_json }}
+    restart: unless-stopped
+    init: true
+    environment:
+      NODE_ENV: production
+      SCENARIO_ENABLED: 'true'
+      SCENARIO_BASE_PATH: /scenario
+      SCENARIO_OFFICE: {{ 'backoffice' if office == 'bo' else 'frontoffice' }}
+      SCENARIO_DEPLOYMENT_ENV: production
+      SCENARIO_COOKIE_MODE: secure
+      SCENARIO_AUTH_MODE: legacy
+      SCENARIO_PUBLIC_ORIGIN: {{ ('https://' ~ (monarc_ghcr_bo_domain if office == 'bo' else monarc_ghcr_fo_domain)) | to_json }}
+      SCENARIO_API_ORIGIN: http://{{ office }}
+      # The current production bridge client requires HTTPS, including session operations.
+      SCENARIO_LEGACY_BRIDGE_EXCHANGE_URL: {{ ('https://' ~ (monarc_ghcr_bo_domain if office == 'bo' else monarc_ghcr_fo_domain) ~ '/api/scenario/v1/auth/bridge/consume') | to_json }}
+      SCENARIO_LEGACY_BRIDGE_SERVICE_TOKEN: {{ (monarc_ghcr_scenario_bo_bridge_token if office == 'bo' else monarc_ghcr_scenario_fo_bridge_token) | replace('$', '$$') | to_json }}
+    depends_on:
+      {{ office }}:
+        condition: service_healthy
+    # No published ports or shared RPX network: only this office's Apache proxies the UI.
+    healthcheck:
+      test: [CMD, node, -e, "fetch('http://127.0.0.1:3000/scenario/ready').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 20
+      start_period: 30s
+    logging:
+      driver: local

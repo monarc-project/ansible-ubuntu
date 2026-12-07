@@ -1,0 +1,20 @@
+# Managed by Ansible. Removing this include restores normal application routing.
+ProxyPass "/__monarc_maintenance.html" "!"
+ProxyPass "/.well-known/acme-challenge/" "!"
+Alias "/__monarc_maintenance.html" "{{ monarc_maintenance_page_directory }}/{{ publicHost }}.html"
+
+<Directory "{{ monarc_maintenance_page_directory }}">
+    Require all granted
+</Directory>
+
+<Location "/__monarc_maintenance.html">
+    Header always set Retry-After "{{ monarc_maintenance_retry_after | int }}"
+    Header always set Cache-Control "no-store, max-age=0"
+</Location>
+
+ErrorDocument 503 /__monarc_maintenance.html
+RewriteEngine On
+# Stop before the normal application/statistics rewrite rules on internal redirects.
+RewriteRule ^/__monarc_maintenance\.html$ - [END]
+RewriteRule ^/\.well-known/acme-challenge/ - [END]
+RewriteRule ^ - [R=503,L]

@@ -1,0 +1,17 @@
+---
+- name: Validate the deployment before making changes
+  ansible.builtin.include_tasks: validate.yml
+
+- name: Show the deployment plan in check mode
+  ansible.builtin.debug:
+    msg:
+      - "Project {{ monarc_ghcr_project }} in {{ monarc_ghcr_directory }}"
+      - "FO {{ monarc_ghcr_fo_image }} at https://{{ monarc_ghcr_fo_domain }}"
+      - "BO {{ monarc_ghcr_bo_image }} at https://{{ monarc_ghcr_bo_domain }}{{ monarc_ghcr_bo_path }}"
+      - "{{ 'Stats ' ~ monarc_ghcr_stats_image if monarc_ghcr_stats_enabled | bool else 'Statistics service disabled' }}"
+      - "Preflight only: installation, image pulls, migrations and service changes are skipped."
+  when: ansible_check_mode
+
+- name: Apply the validated image deployment
+  ansible.builtin.include_tasks: deploy.yml
+  when: not ansible_check_mode

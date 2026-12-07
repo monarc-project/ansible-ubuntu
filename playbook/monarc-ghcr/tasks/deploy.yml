@@ -1,0 +1,408 @@
+---
+- name: Install Docker without the legacy MONARC host roles
+  ansible.builtin.include_tasks: docker.yml
+  when: monarc_ghcr_install_docker | bool
+
+- name: Check Docker Compose
+  ansible.builtin.command: docker compose version --short
+  register: _monarc_compose_version
+  changed_when: false
+
+- name: Require Compose with service health waiting support
+  ansible.builtin.assert:
+    that: (_monarc_compose_version.stdout | regex_replace('^v', '')) is version('2.20.3' if monarc_ghcr_proxy_network else '2.20.0', '>=')
+
+- name: Create the deployment directory
+  ansible.builtin.file:
+    path: "{{ monarc_ghcr_directory }}"
+    owner: root
+    group: root
+    mode: '0755'
+    state: directory
+
+- name: Create deployment subdirectories
+  ansible.builtin.file:
+    path: "{{ monarc_ghcr_directory }}/{{ item }}"
+    mode: '0700'
+    state: directory
+  loop: [config, secrets, scripts]
+
+- name: Create the private backup directory
+  ansible.builtin.file:
+    path: "{{ monarc_ghcr_backup_directory }}"
+    state: directory
+    owner: root
+    group: root
+    mode: '0700'
+
+- name: Create application bind mount directories
+  ansible.builtin.file:
+    path: "{{ monarc_ghcr_data_directory }}-{{ item.office }}/{{ item.directory }}"
+    state: directory
+    owner: '33'
+    group: '33'
+    mode: '0750'
+  loop:
+    - {office: fo, directory: data}
+    - {office: fo, directory: captcha}
+    - {office: bo, directory: data}
+    - {office: bo, directory: captcha}
+  when: monarc_ghcr_data_directory | length > 0
+
+- name: Create the database bind mount directory
+  ansible.builtin.file:
+    path: "{{ monarc_ghcr_data_directory | dirname }}/database/{{ monarc_ghcr_data_directory | basename }}"
+    state: directory
+    mode: '0700'
+  when: monarc_ghcr_data_directory | length > 0
+
+- name: Calculate the private deployment fingerprint
+  ansible.builtin.include_tasks: fingerprint.yml
+
+- name: Check for a previous successful deployment
+  ansible.builtin.stat:
+    path: "{{ monarc_ghcr_directory }}/deployment.sha256"
+  register: _monarc_previous
+
+- name: Keep preparation separate from changes to an existing deployment
+  ansible.builtin.assert:
+    that: monarc_ghcr_phase != 'prepare' or not _monarc_previous.stat.exists
+    fail_msg: Preparation is for a new deployment; use the deploy phase to update an initialized pair.
+
+- name: Read the previous deployment fingerprint
+  ansible.builtin.slurp:
+    src: "{{ monarc_ghcr_directory }}/deployment.sha256"
+  register: _monarc_previous_fingerprint
+  when: _monarc_previous.stat.exists
+
+- name: Check for an existing database administration secret
+  ansible.builtin.stat:
+    path: "{{ monarc_ghcr_directory }}/secrets/db_admin_password"
+  register: _monarc_root_secret
+
+- name: Read the existing database administration secret
+  ansible.builtin.slurp:
+    src: "{{ monarc_ghcr_directory }}/secrets/db_admin_password"
+  register: _monarc_existing_root_secret
+  when: _monarc_root_secret.stat.exists
+  no_log: true
+
+- name: Prevent an uncoordinated MariaDB root password change
+  ansible.builtin.assert:
+    that: (_monarc_existing_root_secret.content | b64decode) == monarc_ghcr_db_admin_password
+    fail_msg: Rotate MariaDB administration credentials separately; changing the secret file does not rotate an existing database.
+  when: _monarc_root_secret.stat.exists
+  no_log: true
+
+- name: Determine whether application initialization is required
+  ansible.builtin.set_fact:
+    _monarc_deploy_changed: "{{ not _monarc_previous.stat.exists or (_monarc_previous_fingerprint.content | default('') | b64decode | trim) != _monarc_desired_fingerprint }}"
+
+- name: Log into GHCR for private packages when requested
+  ansible.builtin.command:
+    argv: [docker, login, ghcr.io, --username, "{{ monarc_ghcr_registry_username }}", --password-stdin]
+    stdin: "{{ monarc_ghcr_registry_token }}"
+  when: monarc_ghcr_registry_username | length > 0
+  changed_when: false
+  no_log: true
+
+- name: Pull selected images before stopping the running applications
+  ansible.builtin.command:
+    argv: [docker, image, pull, "{{ item }}"]
+  loop: "{{ [monarc_ghcr_database_image, monarc_ghcr_bo_image, monarc_ghcr_fo_image] + ([monarc_ghcr_scenario_image] if monarc_ghcr_scenario_fo_enabled | bool or monarc_ghcr_scenario_bo_enabled | bool else []) }}"
+  when: _monarc_deploy_changed
+  changed_when: true
+
+- name: Verify prepared application images before changing the running pair
+  ansible.builtin.command:
+    argv:
+      - docker
+      - run
+      - --rm
+      - --network
+      - none
+      - --entrypoint
+      - php
+      - "{{ item }}"
+      - -r
+      - "if (getenv('MONARC_PREPARED_RELEASE') !== '1' || !is_executable('/usr/local/bin/apache2-foreground')) { fwrite(STDERR, 'Use a rebuilt prepared image containing apache2-foreground.' . PHP_EOL); exit(1); } require 'tests/released-sources.php';"
+  loop: ["{{ monarc_ghcr_bo_image }}", "{{ monarc_ghcr_fo_image }}"]
+  when: _monarc_deploy_changed
+  changed_when: false
+
+- name: Read each image's locked shared backend reference
+  ansible.builtin.command:
+    argv:
+      - docker
+      - run
+      - --rm
+      - --network
+      - none
+      - --entrypoint
+      - php
+      - "{{ item }}"
+      - -r
+      - "foreach (json_decode(file_get_contents('composer.lock'), true)['packages'] as $package) { if ($package['name'] === 'monarc/core') { echo $package['source']['reference']; exit(0); } } exit(1);"
+  loop: ["{{ monarc_ghcr_bo_image }}", "{{ monarc_ghcr_fo_image }}"]
+  register: _monarc_core_references
+  when: _monarc_deploy_changed
+  changed_when: false
+
+- name: Require browser storage isolation before serving BackOffice under the FO domain
+  ansible.builtin.command:
+    argv:
+      - docker
+      - run
+      - --rm
+      - --network
+      - none
+      - --entrypoint
+      - php
+      - "{{ monarc_ghcr_bo_image }}"
+      - -r
+      - "if (!str_contains(file_get_contents('public/js/BackofficeApp.js'), \".setPrefix('monarc.bo')\")) { fwrite(STDERR, 'Rebuild BO with the monarc.bo browser storage prefix before deploying under /bo/.' . PHP_EOL); exit(1); }"
+  when: monarc_ghcr_phase == 'deploy' and monarc_ghcr_bo_path == '/bo'
+  changed_when: false
+
+- name: Require matching common database migrations in the paired images
+  ansible.builtin.assert:
+    that: (_monarc_core_references.results | map(attribute='stdout') | unique | length) == 1
+    fail_msg: Choose FO and BO images built with the same locked monarc/core reference.
+  when: _monarc_deploy_changed
+
+- name: Verify the Scenario image has the required compiled base path
+  ansible.builtin.command:
+    argv:
+      - docker
+      - run
+      - --rm
+      - --network
+      - none
+      - --entrypoint
+      - node
+      - "{{ monarc_ghcr_scenario_image }}"
+      - -e
+      - "const c=require('./.next/required-server-files.json').config;if(c.basePath!=='/scenario')throw Error('Rebuild Scenario UI with NEXT_PUBLIC_BASE_PATH=/scenario');"
+  when: _monarc_deploy_changed and (monarc_ghcr_scenario_fo_enabled | bool or monarc_ghcr_scenario_bo_enabled | bool)
+  changed_when: false
+
+- name: Require Scenario-capable backend images before enabling the UI
+  ansible.builtin.command:
+    argv:
+      - docker
+      - run
+      - --rm
+      - --network
+      - none
+      - --entrypoint
+      - php
+      - "{{ monarc_ghcr_bo_image if item == 'bo' else monarc_ghcr_fo_image }}"
+      - -r
+      - "require 'vendor/autoload.php'; if (!class_exists(implode(chr(92), ['Monarc', '{{ 'BackOffice' if item == 'bo' else 'FrontOffice' }}', 'Scenario', 'Service', 'LegacyBridgeService']))) { fwrite(STDERR, 'Choose a Scenario-capable backend release.' . PHP_EOL); exit(1); }"
+  loop: "{{ (['fo'] if monarc_ghcr_scenario_fo_enabled | bool else []) + (['bo'] if monarc_ghcr_scenario_bo_enabled | bool else []) }}"
+  when: _monarc_deploy_changed
+  changed_when: false
+
+- name: Prepare the optional standalone statistics service
+  ansible.builtin.include_tasks: stats-preflight.yml
+  when: monarc_ghcr_stats_enabled | bool
+
+- name: Stop only this pair before changing its configuration or schema
+  ansible.builtin.command:
+    argv: "{{ monarc_ghcr_compose + ['stop', 'fo', 'bo'] }}"
+  when: _monarc_previous.stat.exists and _monarc_deploy_changed
+  changed_when: true
+
+- name: Back up databases and persistent application data before an upgrade
+  ansible.builtin.command:
+    argv: "{{ monarc_ghcr_compose + ['run', '--rm', '--no-deps', 'bo-init', 'backup'] }}"
+  when: _monarc_previous.stat.exists and _monarc_deploy_changed
+  changed_when: true
+  no_log: true
+
+- name: Write protected deployment secrets
+  ansible.builtin.copy:
+    content: "{{ item.value }}"
+    dest: "{{ monarc_ghcr_directory }}/secrets/{{ item.name }}"
+    mode: '0600'
+  loop:
+    - {name: db_admin_password, value: "{{ monarc_ghcr_db_admin_password }}"}
+    - {name: bo_admin_password, value: "{{ monarc_ghcr_bo_admin_password }}"}
+    - {name: fo_admin_password, value: "{{ monarc_ghcr_fo_admin_password }}"}
+  no_log: true
+  diff: false
+
+- name: Write protected statistics secrets
+  ansible.builtin.copy:
+    content: "{{ item.value }}"
+    dest: "{{ monarc_ghcr_directory }}/secrets/{{ item.name }}"
+    mode: '0600'
+  loop:
+    - {name: stats_db_password, value: "{{ monarc_ghcr_stats_db_password }}"}
+    - {name: stats_secret_key, value: "{{ monarc_ghcr_stats_secret_key }}"}
+    - {name: stats_api_key, value: "{{ monarc_ghcr_stats_api_key }}"}
+  when: monarc_ghcr_stats_enabled | bool
+  no_log: true
+  diff: false
+
+- name: Create the statistics database bind mount
+  ansible.builtin.file:
+    path: "{{ monarc_ghcr_data_directory | dirname }}/database/{{ monarc_ghcr_data_directory | basename }}-stats"
+    state: directory
+    mode: '0700'
+  when: monarc_ghcr_stats_enabled | bool and monarc_ghcr_data_directory | length > 0
+
+- name: Render the image deployment and application configuration
+  ansible.builtin.template:
+    src: "{{ item.src }}"
+    dest: "{{ monarc_ghcr_directory }}/{{ item.dest }}"
+    mode: "{{ item.mode }}"
+    group: "{{ item.group }}"
+  loop:
+    - {src: "{{ 'compose-entry.yml.j2' if monarc_ghcr_proxy_network else 'compose.yml.j2' }}", dest: compose.yml, mode: '0600', group: root}
+    - {src: bo.local.php.j2, dest: config/bo.local.php, mode: '0640', group: '33'}
+    - {src: fo.local.php.j2, dest: config/fo.local.php, mode: '0640', group: '33'}
+  no_log: true
+  diff: false
+
+- name: Render separate FrontOffice and BackOffice Compose files
+  ansible.builtin.template:
+    src: "compose.{{ item }}.yml.j2"
+    dest: "{{ monarc_ghcr_directory }}/docker-compose.{{ item }}.yml"
+    mode: '0600'
+  loop: [bo, fo]
+  when: monarc_ghcr_proxy_network | length > 0
+  no_log: true
+  diff: false
+
+- name: Render office-isolated Scenario proxy configuration
+  ansible.builtin.template:
+    src: scenario-proxy.conf.j2
+    dest: "{{ monarc_ghcr_directory }}/scripts/scenario-{{ item }}-proxy.conf"
+    mode: '0644'
+  loop: [bo, fo]
+
+- name: Render statistics configuration without exposing credentials
+  ansible.builtin.template:
+    src: stats.py.j2
+    dest: "{{ monarc_ghcr_directory }}/config/stats.py"
+    mode: '0600'
+  when: monarc_ghcr_stats_enabled | bool
+  no_log: true
+  diff: false
+
+- name: Populate bind mounts with packaged runtime files without replacing restored files
+  ansible.builtin.command:
+    argv:
+      - docker
+      - run
+      - --rm
+      - --network
+      - none
+      - --entrypoint
+      - bash
+      - --volume
+      - "{{ monarc_ghcr_data_directory }}-{{ item }}/data:/target"
+      - "{{ monarc_ghcr_bo_image if item == 'bo' else monarc_ghcr_fo_image }}"
+      - -ec
+      - 'cp -an /var/www/html/monarc/data/. /target/; chown -R 33:33 /target'
+  loop: [bo, fo]
+  when: monarc_ghcr_data_directory | length > 0 and _monarc_deploy_changed
+  changed_when: true
+
+- name: Install container initialization and startup scripts
+  ansible.builtin.copy:
+    src: "{{ item }}"
+    dest: "{{ monarc_ghcr_directory }}/scripts/{{ item }}"
+    mode: '0644'
+  loop: "{{ ['initialize.php', 'start.sh'] + (['stats-init.py'] if monarc_ghcr_stats_enabled | bool else []) }}"
+
+- name: Validate Compose configuration without displaying secrets
+  ansible.builtin.command:
+    argv: "{{ monarc_ghcr_compose + ['config', '--quiet'] }}"
+  changed_when: false
+  no_log: true
+
+- name: Start the private database
+  ansible.builtin.command:
+    argv: "{{ monarc_ghcr_compose + ['up', '-d', '--wait', '--wait-timeout', monarc_ghcr_wait_timeout | string, 'db'] + (['stats-db'] if monarc_ghcr_stats_enabled | bool else []) }}"
+  register: _monarc_db_up
+  changed_when: "'Started' in _monarc_db_up.stderr or 'Created' in _monarc_db_up.stderr or 'Recreated' in _monarc_db_up.stderr"
+
+- name: Back up imported schemas and files before their first managed migration
+  ansible.builtin.command:
+    argv: "{{ monarc_ghcr_compose + ['run', '--rm', '--no-deps', 'bo-init', 'backup'] }}"
+  when: monarc_ghcr_phase == 'deploy' and monarc_ghcr_initialization_mode == 'restore' and not _monarc_previous.stat.exists
+  changed_when: true
+  no_log: true
+
+- name: Bootstrap or migrate BackOffice before FrontOffice
+  ansible.builtin.command:
+    argv: "{{ monarc_ghcr_compose + ['run', '--rm', '--no-deps', item + '-init'] }}"
+  loop: [bo, fo]
+  when: _monarc_deploy_changed and monarc_ghcr_phase == 'deploy'
+  changed_when: true
+  no_log: true
+
+- name: Initialize or migrate statistics and its FrontOffice client
+  ansible.builtin.command:
+    argv: "{{ monarc_ghcr_compose + ['run', '--rm', '--no-deps', 'stats-init'] }}"
+  when: monarc_ghcr_stats_enabled | bool and _monarc_deploy_changed and monarc_ghcr_phase == 'deploy'
+  changed_when: true
+  no_log: true
+
+- name: Start the initialized statistics service
+  ansible.builtin.command:
+    argv: "{{ monarc_ghcr_compose + ['up', '-d', '--wait', '--wait-timeout', monarc_ghcr_wait_timeout | string, 'stats-service'] }}"
+  register: _monarc_stats_up
+  changed_when: "'Started' in _monarc_stats_up.stderr or 'Created' in _monarc_stats_up.stderr or 'Recreated' in _monarc_stats_up.stderr"
+  when: monarc_ghcr_stats_enabled | bool and monarc_ghcr_phase == 'deploy'
+
+- name: Start the initialized application images
+  ansible.builtin.command:
+    argv: "{{ monarc_ghcr_compose + ['up', '-d', '--wait', '--wait-timeout', monarc_ghcr_wait_timeout | string, 'bo', 'fo'] }}"
+  register: _monarc_apps_up
+  changed_when: "'Started' in _monarc_apps_up.stderr or 'Created' in _monarc_apps_up.stderr or 'Recreated' in _monarc_apps_up.stderr"
+  when: monarc_ghcr_phase == 'deploy'
+
+- name: Start enabled Scenario workspaces and remove disabled sidecars
+  ansible.builtin.command:
+    argv: "{{ monarc_ghcr_compose + ['up', '-d', '--remove-orphans', '--wait', '--wait-timeout', monarc_ghcr_wait_timeout | string] }}"
+  register: _monarc_scenario_up
+  changed_when: "'Started' in _monarc_scenario_up.stderr or 'Created' in _monarc_scenario_up.stderr or 'Recreated' in _monarc_scenario_up.stderr or 'Removed' in _monarc_scenario_up.stderr"
+  when: monarc_ghcr_phase == 'deploy'
+
+- name: Verify Scenario routing through each enabled office's Apache
+  ansible.builtin.command:
+    argv: "{{ monarc_ghcr_compose + ['exec', '-T', item, 'curl', '--fail', '--silent', '--output', '/dev/null', 'http://127.0.0.1/scenario/ready'] }}"
+  loop: "{{ (['fo'] if monarc_ghcr_scenario_fo_enabled | bool else []) + (['bo'] if monarc_ghcr_scenario_bo_enabled | bool else []) }}"
+  changed_when: false
+  when: monarc_ghcr_phase == 'deploy'
+
+- name: Verify each application's local HTTP endpoint
+  ansible.builtin.uri:
+    url: "http://127.0.0.1:{{ item }}/"
+    status_code: 200
+  loop: ["{{ monarc_ghcr_bo_port }}", "{{ monarc_ghcr_fo_port }}"]
+  when: monarc_ghcr_phase == 'deploy' and monarc_ghcr_proxy_network == ''
+
+- name: Verify the applications on their private container endpoints
+  ansible.builtin.command:
+    argv: "{{ monarc_ghcr_compose + ['exec', '-T', item, 'curl', '--fail', '--silent', '--output', '/dev/null', 'http://127.0.0.1/'] }}"
+  loop: [bo, fo]
+  changed_when: false
+  when: monarc_ghcr_phase == 'deploy' and monarc_ghcr_proxy_network | length > 0
+
+- name: Configure only this pair's Apache sites
+  ansible.builtin.include_tasks: apache.yml
+  when: monarc_ghcr_manage_apache | bool
+
+- name: Apply checked Apache configuration
+  ansible.builtin.meta: flush_handlers
+
+- name: Record the successful deployment
+  ansible.builtin.copy:
+    content: "{{ _monarc_desired_fingerprint }}\n"
+    dest: "{{ monarc_ghcr_directory }}/deployment.sha256"
+    mode: '0600'
+  when: monarc_ghcr_phase == 'deploy'

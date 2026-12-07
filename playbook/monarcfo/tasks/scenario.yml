@@ -1,0 +1,10 @@
+---
+- name: Configure optional native FrontOffice Scenario workspaces
+  ansible.builtin.include_role:
+    name: monarc-scenario
+    apply:
+      become: true
+  vars:
+    monarc_scenario_project: monarc-scenario-fo
+    monarc_scenario_directory: /opt/monarc-scenario-fo
+    monarc_scenario_instances: "{{ lookup('template', role_path ~ '/../monarcfo/templates/scenario-instances.json.j2') | from_json }}"

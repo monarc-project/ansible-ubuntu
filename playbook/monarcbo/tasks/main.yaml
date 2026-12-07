@@ -1,5 +1,10 @@
 ---
 
+- name: Preflight optional Scenario configuration before updating BackOffice
+  include_tasks: scenario.yml
+  vars:
+    monarc_scenario_phase: validate
+
 - assert:
     that:
       - monarc_sql_password is defined
@@ -217,6 +222,18 @@
   notify:
     - restart apache
 
+- name: Enable the native Scenario proxy modules
+  apache2_module:
+    name: "{{ module }}"
+  loop: [proxy, proxy_http, headers]
+  loop_control:
+    loop_var: module
+  become: true
+  notify:
+    - apache2ctl configtest
+    - reload apache
+  when: monarcbo_scenario_enabled | bool
+
 # force apache restart as we may push mod_rewrite config before module is enabled
 - meta: flush_handlers
 
@@ -249,3 +266,6 @@
   tags: [ always, stats ]
   when:
     - ( monarc_enable_statsservice | bool ) or ( monarc_statsservice_admin_token is defined )
+
+- name: Deploy optional Scenario UI after BackOffice database and proxy preparation
+  include_tasks: scenario.yml

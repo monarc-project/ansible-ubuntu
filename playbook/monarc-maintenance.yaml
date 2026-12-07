@@ -1,0 +1,41 @@
+---
+- name: Validate reverse proxy selection for automatic maintenance
+  hosts: dev:master:rpx
+  gather_facts: false
+  tags: always
+  tasks:
+    - name: Require all reverse proxies when maintenance is requested
+      ansible.builtin.assert:
+        that:
+          - groups.get('rpx', []) | length > 0
+          - groups.get('rpx', []) | difference(ansible_play_hosts_all) | length == 0
+        fail_msg: Include the rpx inventory group in --limit when using monarc_maintenance=true.
+      run_once: true
+      when:
+        - _monarc_maintenance_automatic | default(false) | bool
+        - monarc_maintenance | default(false) | bool
+        - monarc_maintenance_state | default('') == 'enabled'
+
+- name: Explicitly enable or disable the MONARC maintenance page
+  hosts: rpx
+  gather_facts: false
+  become: true
+  any_errors_fatal: true
+  tags: always
+  tasks:
+    - name: Require an explicit maintenance state
+      ansible.builtin.assert:
+        that: monarc_maintenance_state | default('') in ['enabled', 'disabled']
+        fail_msg: Pass -e monarc_maintenance_state=enabled or -e monarc_maintenance_state=disabled.
+      when: not (_monarc_maintenance_automatic | default(false) | bool) or (monarc_maintenance | default(false) | bool)
+
+    - name: Change maintenance state on the reverse proxy
+      ansible.builtin.include_role:
+        name: monarc-maintenance
+        apply:
+          tags: always
+      vars:
+        _monarc_maintenance_state: "{{ monarc_maintenance_state }}"
+      when:
+        - not ansible_check_mode
+        - not (_monarc_maintenance_automatic | default(false) | bool) or (monarc_maintenance | default(false) | bool)

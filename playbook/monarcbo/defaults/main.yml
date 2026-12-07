@@ -1,9 +1,15 @@
 monarcbo_release_url: "https://github.com/monarc-project/MonarcAppBO/releases/download/{{ monarcbo_version }}/MonarcAppBO-{{ monarcbo_version }}.tar.gz"
-monarcbo_version: "v2.14.1"
+monarcbo_version: "v2.14.3"
 
 monarcbo_force_db_init: false
 
 monarcbo_clean_cache: false
+
+monarcbo_scenario_enabled: false
+monarcbo_scenario_ui_port: 18682
+monarcbo_scenario_public_origin: ''
+monarcbo_scenario_bridge_token: ''
+monarcbo_scenario_session_ttl: 480
 
 monarc_enable_statsservice: false
 # monarc_statsservice_admin_token:

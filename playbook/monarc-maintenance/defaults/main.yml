@@ -1,0 +1,9 @@
+---
+monarc_maintenance_conf_directory: /etc/apache2/monarc-maintenance
+monarc_maintenance_page_directory: /var/lib/monarc-maintenance
+monarc_maintenance_vhost_file: "/etc/apache2/sites-available/{{ publicHost }}.conf"
+monarc_maintenance_retry_after: 300
+monarc_maintenance_title: Scheduled maintenance
+monarc_maintenance_message: MONARC is temporarily unavailable while we perform scheduled maintenance. Please try again shortly.
+monarc_maintenance_configtest_argv: [apache2ctl, configtest]
+monarc_maintenance_reload_argv: [apache2ctl, graceful]

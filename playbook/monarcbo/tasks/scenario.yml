@@ -1,0 +1,10 @@
+---
+- name: Configure the optional native BackOffice Scenario workspace
+  ansible.builtin.include_role:
+    name: monarc-scenario
+    apply:
+      become: true
+  vars:
+    monarc_scenario_project: monarc-scenario-bo
+    monarc_scenario_directory: /opt/monarc-scenario-bo
+    monarc_scenario_instances: "{{ [{'name': 'backoffice', 'office': 'backoffice', 'port': monarcbo_scenario_ui_port, 'origin': monarcbo_scenario_public_origin, 'token': monarcbo_scenario_bridge_token, 'session_ttl': monarcbo_scenario_session_ttl}] if monarcbo_scenario_enabled | bool else [] }}"

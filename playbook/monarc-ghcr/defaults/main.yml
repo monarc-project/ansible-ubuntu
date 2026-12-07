@@ -1,0 +1,57 @@
+---
+monarc_ghcr_project: monarc-ansible
+monarc_ghcr_directory: /opt/monarc-ansible
+monarc_ghcr_install_docker: true
+monarc_ghcr_manage_apache: true
+monarc_ghcr_phase: deploy
+monarc_ghcr_initialization_mode: fresh
+monarc_ghcr_bo_path: ''
+monarc_ghcr_proxy_network: ''
+monarc_ghcr_data_directory: ''
+monarc_ghcr_backup_directory: "{{ monarc_ghcr_directory }}/backups"
+monarc_ghcr_http_proxy: ''
+monarc_ghcr_https_proxy: ''
+monarc_ghcr_no_proxy: localhost,127.0.0.1,::1,db
+monarc_ghcr_database_image: mariadb:10.11
+monarc_ghcr_stats_enabled: false
+# Scenario UI images must be built with NEXT_PUBLIC_BASE_PATH=/scenario.
+monarc_ghcr_scenario_fo_enabled: false
+monarc_ghcr_scenario_bo_enabled: false
+monarc_ghcr_scenario_image: ''
+monarc_ghcr_scenario_fo_bridge_token: ''
+monarc_ghcr_scenario_bo_bridge_token: ''
+monarc_ghcr_scenario_session_ttl: 480
+monarc_ghcr_stats_image: ghcr.io/monarc-project/stats-service:v0.6.0
+monarc_ghcr_stats_database_image: postgres:15
+monarc_ghcr_stats_database: statsservice
+monarc_ghcr_stats_user: statsservice
+monarc_ghcr_stats_port: 18585
+monarc_ghcr_stats_public_url: "http://localhost:{{ monarc_ghcr_stats_port }}"
+monarc_ghcr_stats_db_password: ''
+monarc_ghcr_stats_secret_key: ''
+monarc_ghcr_stats_api_key: ''
+monarc_ghcr_common_database: ansible_common
+monarc_ghcr_bo_database: ansible_master
+monarc_ghcr_fo_database: ansible_cli
+monarc_ghcr_bo_user: ansible_bo
+monarc_ghcr_fo_user: ansible_fo
+monarc_ghcr_fo_port: 18581
+monarc_ghcr_bo_port: 18582
+monarc_ghcr_email_from: info@monarc.lu
+monarc_ghcr_smtp_host: ''
+monarc_ghcr_smtp_port: 587
+monarc_ghcr_smtp_tls: tls
+monarc_ghcr_smtp_username: ''
+monarc_ghcr_smtp_password: ''
+monarc_ghcr_registry_username: ''
+monarc_ghcr_registry_token: ''
+monarc_ghcr_wait_timeout: 300
+monarc_ghcr_compose:
+  - docker
+  - compose
+  - --project-name
+  - "{{ monarc_ghcr_project }}"
+  - --project-directory
+  - "{{ monarc_ghcr_directory }}"
+  - --file
+  - "{{ monarc_ghcr_directory }}/compose.yml"

@@ -1,0 +1,30 @@
+name: {{ monarc_scenario_project }}
+services:
+{% for instance in monarc_scenario_instances %}
+  {{ instance.name }}:
+    image: {{ monarc_scenario_image | to_json }}
+    restart: unless-stopped
+    init: true
+    ports:
+      - "127.0.0.1:{{ instance.port | int }}:3000"
+    environment:
+      NODE_ENV: production
+      SCENARIO_ENABLED: 'true'
+      SCENARIO_BASE_PATH: /scenario
+      SCENARIO_OFFICE: {{ instance.office }}
+      SCENARIO_DEPLOYMENT_ENV: production
+      SCENARIO_COOKIE_MODE: secure
+      SCENARIO_AUTH_MODE: legacy
+      SCENARIO_PUBLIC_ORIGIN: {{ instance.origin | to_json }}
+      SCENARIO_API_ORIGIN: {{ instance.origin | to_json }}
+      SCENARIO_LEGACY_BRIDGE_EXCHANGE_URL: {{ (instance.origin ~ '/api/scenario/v1/auth/bridge/consume') | to_json }}
+      SCENARIO_LEGACY_BRIDGE_SERVICE_TOKEN: {{ instance.token | replace('$', '$$') | to_json }}
+    healthcheck:
+      test: [CMD, node, -e, "fetch('http://127.0.0.1:3000/scenario/ready').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 20
+      start_period: 30s
+    logging:
+      driver: local
+{% endfor %}

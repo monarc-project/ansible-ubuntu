@@ -1,0 +1,7 @@
+---
+- name: Validate the optional native Scenario sidecars
+  ansible.builtin.include_tasks: validate.yml
+
+- name: Apply native Scenario sidecars after application migrations
+  ansible.builtin.include_tasks: deploy.yml
+  when: monarc_scenario_phase == 'deploy' and not ansible_check_mode

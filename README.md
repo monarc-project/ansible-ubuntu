@@ -1,4 +1,24 @@
-# Ansible playbook for MONARC deployement
+# Ansible playbook for MONARC deployment
+
+Optional Scenario UI deployment for native PHP 8.4 and GHCR installations is
+documented in [ghcr/SCENARIO.md](ghcr/SCENARIO.md), including supported domain
+topologies, image build requirements, Vault settings and rollback.
+
+For two linked FO/BO pairs on one server with a containerised Apache RPX, BO under
+`/bo/`, automatic certificates and manual database restoration, use the
+[server-side paired deployment guide](ghcr/site/README.md).
+
+For prepared FrontOffice/BackOffice GHCR images on Ubuntu 26.04 or 24.04, use the
+separate [GHCR deployment playbook](ghcr/README.md). It supports a linked pair
+alongside existing manual installations. The host installation roles below use
+the older deployment layout.
+
+The host roles download release archives using `monarcfo_version` and
+`monarcbo_version` independently. Their defaults target the upcoming application
+versions; publish the matching `MonarcAppFO-<tag>.tar.gz` and
+`MonarcAppBO-<tag>.tar.gz` assets before deploying, or override each variable with
+an available compatible release. Component package versions do not select an
+application's release tag.
 
 This playbook is used to deploy the whole MONARC architecture in accordance to
 the figure below.
@@ -47,6 +67,33 @@ Python 3.10.0
 These roles have been tested with Ansible 2.9.6 - as shipped by default with
 Ubuntu 20.04; you can use the packaged version or another more recent version
 (from pip, poetry, virtualenv, ...)
+
+The `monarcco` role installs the latest available PHP 8.4 patch, requiring PHP 8.4.28 or later,
+and enables its Apache module explicitly. On Ubuntu it uses the Ondřej PHP PPA
+over HTTPS with an explicit `signed-by` keyring because Ubuntu 22.04 does not ship PHP 8.4. Set
+`monarc_php_apt_repository` to an empty value only if the target already has a
+trusted repository providing the requested PHP 8.4 packages.
+
+For servers using an outbound proxy, set `http_proxy` and `https_proxy` in the
+inventory as shown below. The PHP repository tasks pass these to the remote
+modules, falling back to proxy environment variables collected from the target.
+The role downloads the PPA signing key over HTTPS to
+`/etc/apt/keyrings/ondrej-php.asc` and uses it only for the PHP source entry in
+`/etc/apt/sources.list.d/ondrej-php.list`. This avoids the PPA shorthand's GPG
+keyserver request. Existing unscoped `.list` entries for the PHP PPA are removed
+before the scoped entry is added. The previous role-managed key in
+`/etc/apt/trusted.gpg.d/ondrej-php.asc` is removed after repository setup succeeds.
+An existing inventory override of `ppa:ondrej/php` is automatically translated
+to the scoped source; custom repositories and an empty value remain supported.
+
+PHP extensions are installed with versioned names. Existing generic
+`php-imagick` and `php-apcu` packages can otherwise pull the PPA's default PHP
+version into an upgrade. The role checks that removing those generic packages
+does not remove other packages, then installs their selected-version replacements
+without autoremove. APCu is preserved when it was already installed. The role
+selects `/usr/bin/php8.4` as the default CLI interpreter in manual mode and verifies both that
+default and the versioned executable. Existing PHP versions remain installed;
+review their use before removing them separately.
 
 Get the playbook for MONARC and install Ansible on the configuration server:
 
@@ -99,13 +146,14 @@ ansible_python_interpreter=/usr/bin/python3
 http_proxy="http://fqdn:3128/"
 https_proxy="http://fqdn:3128/"
 # docker config for statsservice
-docker_config_bip="100.100.0.1/22"
+# Choose an unused private subnet for your environment.
+docker_config_bip="172.30.0.1/24"
 docker_config_proxy="{{ http_proxy }}"
 
 [monarc:vars]
 env_prefix=""
-publicHost="my.monarc.lu"
-master="monarc-master.internal.monarc.lu"
+publicHost="monarc.example.com"
+master="bo.internal.example.com"
 monarc_statsservice_admin_token="<secret>"
 monarc_statsservice_secret_key="<secret>"
 monarc_statsservice_url="https://{{ publicHost }}/dashboard"
@@ -123,16 +171,16 @@ bourlalias="monarcbo"
 
 # front office systems
 [dev]
-monarc-fo1.internal.monarc.lu
-monarc-fo2.internal.monarc.lu
+fo1.internal.example.com
+fo2.internal.example.com
 
 # master / back office
 [master]
-monarc-master.internal.monarc.lu monarc_sql_password="<secret>"
+bo.internal.example.com monarc_sql_password="<secret>"
 
 # public facing reverse proxy
 [rpx]
-monarc-rpx.internal.monarc.lu
+rpx.internal.example.com
 
 [monarc:children]
 rpx
@@ -145,7 +193,7 @@ A good test for connectivity and Ansible configuration would be to call
 `ansible -m ping`; you should get an answer from all the FrontOffice servers,
 the BackOffice and reverse proxy (rpx).
 
-In the section ``[dev]``, ``monarc-fo1.internal.monarc.lu`` should be resolved
+In the section ``[dev]``, ``fo1.internal.example.com`` should be resolved
 by the internal DNS. It is the internal name of the FrontOffice server. Same
 for the other servers. If you can not change the internal DNS, it is possible
 to handle this thanks to the file ``/etc/hosts`` of the system.
@@ -157,13 +205,75 @@ office with the corresponding databases.
 Finally, launch Ansible from the `playbook` directory:
 
 ```bash
-ansible@CFG:~/ansible-ubuntu/playbook$ ansible-playbook --diff monarc.yml
+ansible-playbook monarc.yaml
 ```
 
 Ansible will install and configure the back office, the front office(s) and the
 reverse proxy. Consequently the configuration server should be able to contact
 these servers through SSH. For more details on how to execute Ansible read the
 next section.
+
+### Optional maintenance page during native deployments
+
+Maintenance is off by default. To serve a static HTML page on the existing RPX
+while updating the applications, run from `playbook/`:
+
+```bash
+bash deploy.sh -i ../inventory/ -e monarc_maintenance=true
+```
+
+When using the existing wrapper, pass the same Ansible arguments to it:
+
+```bash
+./cronjob.sh -e monarc_maintenance=true
+```
+
+`cronjob.sh` forwards these arguments through `update.sh` and `deploy.sh` to Ansible.
+Leave them out of the regular cron entry to keep scheduled runs without maintenance. The
+maintenance page covers the Ansible deployment; the wrapper's inventory updates
+before it and delivery-template synchronization afterwards run outside that window.
+
+`deploy.sh` enables maintenance, runs the unchanged FO/BO/RPX deployment sequence,
+and disables maintenance in an exit trap. It evaluates the flag through Ansible;
+without the flag, the maintenance invocations skip their actions. A direct
+`ansible-playbook monarc.yaml` call performs deployment only; use `deploy.sh` or
+`cronjob.sh` for automatic maintenance and cleanup.
+
+RPX returns HTTP **503** with `Retry-After: 300` instead of proxying FO, BO and
+dashboard requests. The page needs no PHP or database connection. ACME challenge
+URLs remain available, and other virtual hosts are unaffected. Ansible checks
+Apache's configuration before each graceful reload. The first use requires the
+MONARC virtual host already installed by the native RPX role.
+
+Normal proxying is restored after deployment finishes, **including an Ansible
+task failure**; the deployment command still reports the failure. This restores
+routing, not application code or databases. If the Ansible process is killed,
+the controller disconnects, or RPX becomes unreachable, automatic cleanup cannot
+be guaranteed. After resolving the interruption, restore routing explicitly:
+
+```bash
+ansible-playbook -i ../inventory/ monarc-maintenance.yaml \
+  -e monarc_maintenance_state=disabled
+```
+
+Use `monarc_maintenance_state=enabled` with the same standalone playbook to enable
+maintenance manually. The standalone playbook requires an explicit state. For
+maintenance across several separate deployment commands, enable it manually,
+run those commands without `monarc_maintenance=true`, then disable it manually.
+
+Include **all RPX hosts** when using `--limit`, for example:
+
+```bash
+bash deploy.sh -i ../inventory/ --tags fo --limit 'dev:rpx' \
+  -e monarc_maintenance=true
+```
+
+This page covers the MONARC domain on RPX, including applications excluded from
+a limited or tagged deployment. It blocks new requests; pause scheduled updates
+and application jobs separately and let active work finish before migrations.
+Check mode does not change maintenance state. Optional inventory variables
+`monarc_maintenance_title`, `monarc_maintenance_message` and
+`monarc_maintenance_retry_after` customize the page and retry interval.
 
 
 
@@ -176,59 +286,19 @@ Adding/removing a client to/from the Ansible inventory can be done with the
 script `update.sh` via cron as the user `ansible`.
 
 ```bash
-ansible@CFG:~$ crontal -l
-0 *  * * *  /home/ansible/ansible-ubuntu/playbook/update.sh /home/ansible/ansible-ubuntu/playbook/ $BO_ADDRESS `which ansible-playbook` `which python3`
+crontab -e
 ```
 
-Optionally as a fourth argument you can specify the Python executable
-(environment) to use.
-This is an example. Below is a real world example:
+Use the paths to your checkout and virtual environment, and the BackOffice's
+internal DNS name or address. For example:
 
 ```bash
-ansible@monarc2-conf:~/ansible-ubuntu$ poetry env info
-
-Virtualenv
-Python:         3.9.12
-Implementation: CPython
-Path:           /home/ansible/.cache/pypoetry/virtualenvs/ansible-ubuntu-EcXl-2U4-py3.9
-Valid:          True
-
-System
-Platform: linux
-OS:       posix
-Python:   /usr
-
-
-
-ansible@monarc2-conf:~/ansible-ubuntu$ crontab -l
-# Edit this file to introduce tasks to be run by cron.
-# 
-# Each task to run has to be defined through a single line
-# indicating with different fields when the task will be run
-# and what command to run for the task
-# 
-# To define the time you can provide concrete values for
-# minute (m), hour (h), day of month (dom), month (mon),
-# and day of week (dow) or use '*' in these fields (for 'any').# 
-# Notice that tasks will be started based on the cron's system
-# daemon's notion of time and timezones.
-# 
-# Output of the crontab jobs (including errors) is sent through
-# email to the user the crontab file belongs to (unless redirected).
-# 
-# For example, you can run a backup of all your user accounts
-# at 5 a.m every week with:
-# 0 5 * * 1 tar -zcf /var/backups/home.tgz /home/
-# 
-# For more information see the manual pages of crontab(5) and cron(8)
-# 
 # m h  dom mon dow   command
-#0 * * * * /home/ansible/ansible-ubuntu/playbook/update.sh /home/ansible/ansible-ubuntu/playbook/ 172.18.13.71 /home/ansible/.cache/pypoetry/virtualenvs/ansible-ubuntu-EcXl-2U4-py3.9/bin/ansible /home/ansible/.cache/pypoetry/virtualenvs/ansible-ubuntu-EcXl-2U4-py3.9/bin/python
+0 * * * * /path/to/ansible-ubuntu/playbook/update.sh /path/to/ansible-ubuntu/playbook/ bo.internal.example.com /path/to/venv/bin/ansible-playbook /path/to/venv/bin/python
 ```
 
-Instead of an IP you can use a name of the BO if it resolves internally.  
-As you can see we have used the full path to the ansible executable. This is
-to be sure that the script will use the correct version of Ansible.
+The fourth argument optionally selects the Python executable. Absolute paths
+ensure the cron job uses the intended Ansible and Python environment.
 
 The frequency of the task defined by cron is up to you.
 
@@ -292,3 +362,8 @@ For security issues please contact us to
 
 For other issues (ideas, improvements, etc.), you can directly submit
 it to [GitHub](https://github.com/monarc-project/MonarcAppFO/issues)
+
+## License
+
+This project is licensed under the GNU Affero General Public License v3.0.
+See [LICENSE](LICENSE) for the full text.

@@ -1,0 +1,10 @@
+[Unit]
+Description=Renew MONARC reverse proxy certificates
+Requires=docker.service
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/monarc-ghcr-renew
+TimeoutStartSec=20min

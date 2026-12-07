@@ -1,0 +1,33 @@
+---
+- name: Validate native Scenario deployment identifiers
+  ansible.builtin.assert:
+    that:
+      - monarc_scenario_directory in ['/opt/monarc-scenario-fo', '/opt/monarc-scenario-bo']
+      - monarc_scenario_project in ['monarc-scenario-fo', 'monarc-scenario-bo']
+      - monarc_scenario_instances | map(attribute='name') | unique | length == monarc_scenario_instances | length
+      - monarc_scenario_instances | map(attribute='port') | map('int') | unique | length == monarc_scenario_instances | length
+      - monarc_scenario_instances | map(attribute='origin') | unique | length == monarc_scenario_instances | length
+      - monarc_scenario_instances | map(attribute='token') | unique | length == monarc_scenario_instances | length
+
+- name: Require a pinned production Scenario UI image
+  ansible.builtin.assert:
+    that: monarc_scenario_image is match('^ghcr\.io/monarc-project/scenario-ui(:v[0-9][a-zA-Z0-9._-]*|@sha256:[a-f0-9]{64})$')
+  when: monarc_scenario_instances | length > 0
+
+- name: Validate each native Scenario instance
+  ansible.builtin.assert:
+    that:
+      - instance.name is match('^[a-z][a-z0-9_-]{0,40}$')
+      - instance.office in ['frontoffice', 'backoffice']
+      - instance.port | int > 1024 and instance.port | int < 65536
+      - instance.origin is match('^https://[a-z0-9][a-z0-9.-]*[a-z0-9](:[0-9]+)?$')
+      - instance.session_ttl | int > 0
+      - instance.token | length >= 32
+      - not instance.token.startswith('REPLACE_')
+      - "'\n' not in instance.token and '\r' not in instance.token"
+    fail_msg: Each native Scenario workspace needs a dedicated HTTPS origin without a path, a unique loopback port and a Vault-managed bridge token. Path-alias deployments are not supported.
+  loop: "{{ monarc_scenario_instances }}"
+  loop_control:
+    loop_var: instance
+    label: "{{ instance.name }}"
+  no_log: true

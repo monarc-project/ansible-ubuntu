@@ -1,4 +1,9 @@
-<?php
+<?php declare(strict_types=1);
+/**
+ * @link      https://github.com/monarc-project for the canonical source repository
+ * @copyright Copyright (c) 2016-2026 Luxembourg House of Cybersecurity LHC.lu - Licensed under GNU Affero GPL v3
+ * @license   MONARC is licensed under GNU Affero General Public License version 3
+ */
 
 $appdir = getenv('APP_DIR') ?: '/var/lib/monarc/bo/MonarcAppBO';
 $packageJson = json_decode(file_get_contents($appdir . '/package.json'), true);
@@ -52,5 +57,12 @@ return [
         'salt' => '', // private salt for the password
     ],
 
-    'publicHost' => '{{ protocol }}://{{ publicHost }}/{{bourlalias}}',
+    'scenario' => [
+        'enabled' => {{ monarcbo_scenario_enabled | default(false) | bool | ternary('true', 'false') }},
+        'identity' => ['mode' => 'legacy'],
+        'sessionTtl' => {{ monarcbo_scenario_session_ttl | default(480) | int }},
+        'legacyBridgeServiceToken' => base64_decode('{{ monarcbo_scenario_bridge_token | default('') | b64encode }}'),
+    ],
+
+    'publicHost' => '{{ monarcbo_scenario_public_origin if monarcbo_scenario_enabled | default(false) | bool else protocol ~ '://' ~ publicHost ~ '/' ~ bourlalias }}',
 ];

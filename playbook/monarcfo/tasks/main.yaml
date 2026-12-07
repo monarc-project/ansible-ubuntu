@@ -1,5 +1,10 @@
 ---
 
+- name: Preflight optional Scenario configuration before updating FrontOffice
+  include_tasks: scenario.yml
+  vars:
+    monarc_scenario_phase: validate
+
 - name: create monarc directory
   file:
     state: directory
@@ -60,6 +65,18 @@
     - apache2ctl configtest
     - restart apache
 
+- name: Enable the native Scenario proxy modules
+  apache2_module:
+    name: "{{ module }}"
+  loop: [proxy, proxy_http, headers]
+  loop_control:
+    loop_var: module
+  become: true
+  notify:
+    - apache2ctl configtest
+    - reload apache
+  when: clients.values() | selectattr('scenario_enabled', 'defined') | selectattr('scenario_enabled') | list | length > 0
+
 - name: apache log dirs
   file:
     name: "/var/log/apache2/{{ env_prefix}}{{ item.value.name}}"
@@ -105,6 +122,9 @@
   loop_control:
     label: "{{ item.key }}"
   become: True
+  notify:
+    - apache2ctl configtest
+    - reload apache
 
 - name: enable apache conf
   command: "/usr/sbin/a2ensite {{item.value.name}}.conf"
@@ -329,3 +349,6 @@
   loop: "{{ clients | dict2items }}"
   loop_control:
     label: "{{ item.key }}"
+
+- name: Deploy optional Scenario UI after FrontOffice database and proxy preparation
+  include_tasks: scenario.yml

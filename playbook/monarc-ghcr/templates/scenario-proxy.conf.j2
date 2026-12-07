@@ -1,0 +1,11 @@
+# Managed by Ansible. Loaded only for this enabled office.
+ProxyRequests Off
+ProxyPreserveHost On
+ProxyAddHeaders On
+<LocationMatch "^/scenario(?:/|$)">
+    RequestHeader set X-Forwarded-Proto "https"
+    # mod_proxy adds the actual Host once; discard a caller-supplied value.
+    RequestHeader unset X-Forwarded-Host
+</LocationMatch>
+ProxyPassMatch "^(/scenario(?:/.*)?)$" "http://scenario-ui-{{ item }}:3000$1" connectiontimeout=5 timeout=60
+ProxyPassReverse /scenario/ http://scenario-ui-{{ item }}:3000/scenario/

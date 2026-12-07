@@ -1,46 +1,221 @@
 ---
 
-- name: install php8.1 and nodejs packages
+- name: install package repository prerequisites for PHP 8.4
   apt:
-    update_cache: True
+    update_cache: true
+    pkg:
+      - ca-certificates
+      - gpg
+      - software-properties-common
+    state: present
+  become: true
+
+- name: configure the PHP package repository
+  vars:
+    # Keep existing inventories using the old shorthand working without apt-key.
+    _monarc_php_repository: >-
+      {{ 'deb [signed-by=/etc/apt/keyrings/ondrej-php.asc] https://ppa.launchpadcontent.net/ondrej/php/ubuntu '
+         ~ ansible_distribution_release ~ ' main'
+         if monarc_php_apt_repository == 'ppa:ondrej/php' else monarc_php_apt_repository }}
+  block:
+    - name: prepare the scoped PHP PPA signing key
+      when: "'signed-by=/etc/apt/keyrings/ondrej-php.asc' in _monarc_php_repository"
+      block:
+        - name: create the APT keyring directory
+          file:
+            path: /etc/apt/keyrings
+            state: directory
+            owner: root
+            group: root
+            mode: '0755'
+
+        - name: install the PHP package repository key
+          get_url:
+            url: https://keyserver.ubuntu.com/pks/lookup?op=get&options=mr&search=0xB8DC7E53946656EFBCE4C1DD71DAEAAB4AD4CAB6
+            dest: /etc/apt/keyrings/ondrej-php.asc
+            owner: root
+            group: root
+            mode: '0644'
+            force: true
+            timeout: 30
+
+        # Remove only the previous unscoped entries for this PPA. No cache
+        # update runs until the replacement entry and key are both installed.
+        - name: remove legacy PHP PPA source entries
+          apt_repository:
+            repo: "{{ item.0 }} {{ item.1 }} {{ ansible_distribution_release }} main"
+            state: absent
+            update_cache: false
+          loop: "{{ ['deb', 'deb-src'] | product(_monarc_php_legacy_uris) | list }}"
+          vars:
+            _monarc_php_legacy_uris:
+              - http://ppa.launchpad.net/ondrej/php/ubuntu
+              - https://ppa.launchpad.net/ondrej/php/ubuntu
+              - http://ppa.launchpadcontent.net/ondrej/php/ubuntu
+              - https://ppa.launchpadcontent.net/ondrej/php/ubuntu
+
+    - name: add the PHP package repository
+      apt_repository:
+        repo: "{{ _monarc_php_repository }}"
+        filename: "{{ 'ondrej-php' if 'signed-by=/etc/apt/keyrings/ondrej-php.asc' in _monarc_php_repository else omit }}"
+        state: present
+        update_cache: true
+
+    - name: remove the previous role-managed globally trusted PHP key
+      file:
+        path: /etc/apt/trusted.gpg.d/ondrej-php.asc
+        state: absent
+      when: "'signed-by=/etc/apt/keyrings/ondrej-php.asc' in _monarc_php_repository"
+  environment:
+    http_proxy: "{{ http_proxy | default(ansible_env.http_proxy | default(ansible_env.HTTP_PROXY | default(''))) }}"
+    https_proxy: "{{ https_proxy | default(ansible_env.https_proxy | default(ansible_env.HTTPS_PROXY | default(''))) }}"
+    no_proxy: "{{ no_proxy | default(ansible_env.no_proxy | default(ansible_env.NO_PROXY | default(''))) }}"
+  when:
+    - ansible_distribution == 'Ubuntu'
+    - monarc_php_apt_repository | length > 0
+  become: true
+
+- name: install MONARC runtime packages
+  apt:
+    update_cache: true
     pkg:
       - git
       - apache2
-      - libapache2-mod-php8.1
       - mariadb-server
       - python3-pymysql
-      - php8.1
-      - php8.1-cli
-      - php8.1-bcmath
-      - php8.1-imagick
-      - php8.1-gd
-      - php8.1-intl
-      - php8.1-mbstring
-      - php8.1-mysql
-      - php8.1-xml
-      - php8.1-zip
-      - php8.1-dom
-      - php8.1-curl
       - gettext
       - jq
       - libreoffice-writer
     state: present
-  become: True
+  become: true
 
-- find:
-    path: /etc/apache2/mods-enabled/
-    pattern: "php*.conf"
+- name: inspect installed PHP packages before upgrading
+  package_facts:
+    manager: auto
+
+- name: replace generic PHP extension packages with versioned packages
+  vars:
+    _monarc_php_generic_extensions: "{{ ['php-imagick', 'php-apcu'] | intersect(ansible_facts.packages.keys() | list) }}"
+  when: _monarc_php_generic_extensions | length > 0
+  become: true
+  block:
+    - name: check removal of generic PHP extension packages
+      command:
+        argv: "{{ ['apt-get', '--simulate', 'remove'] + _monarc_php_generic_extensions }}"
+      environment:
+        LC_ALL: C
+      register: _monarc_php_extension_removal
+      changed_when: false
+      check_mode: false
+
+    - name: require removal to affect only the generic extension packages
+      assert:
+        that:
+          - (_monarc_php_extension_removal.stdout | regex_findall('(?m)^Remv (\S+)') | sort) == (_monarc_php_generic_extensions | sort)
+        fail_msg: Removing the generic PHP extension packages would affect other packages. Review apt-get --simulate remove php-imagick php-apcu before continuing.
+
+    - name: remove generic PHP extension packages without autoremove
+      apt:
+        pkg: "{{ _monarc_php_generic_extensions }}"
+        state: absent
+        autoremove: false
+        purge: false
+
+- name: install the latest patch of the selected PHP version
+  apt:
+    update_cache: true
+    pkg:
+      - "libapache2-mod-php{{ monarc_php_version }}"
+      - "php{{ monarc_php_version }}"
+      - "php{{ monarc_php_version }}-cli"
+      - "php{{ monarc_php_version }}-bcmath"
+      - "php{{ monarc_php_version }}-imagick"
+      - "php{{ monarc_php_version }}-gd"
+      - "php{{ monarc_php_version }}-intl"
+      - "php{{ monarc_php_version }}-mbstring"
+      - "php{{ monarc_php_version }}-mysql"
+      - "php{{ monarc_php_version }}-xml"
+      - "php{{ monarc_php_version }}-zip"
+      - "php{{ monarc_php_version }}-curl"
+    state: latest
+    install_recommends: false
+  become: true
+  notify: restart apache
+
+- name: preserve APCu for the selected PHP version when previously installed
+  apt:
+    pkg: "php{{ monarc_php_version }}-apcu"
+    state: latest
+    install_recommends: false
+  when: ansible_facts.packages.keys() | select('match', '^php([0-9]+\.[0-9]+)?-apcu$') | list | length > 0
+  become: true
+  notify: restart apache
+
+- name: select the MONARC PHP version for CLI commands
+  become: true
+  environment:
+    LC_ALL: C
+  block:
+    - name: read the default PHP CLI selection
+      command: update-alternatives --query php
+      register: _monarc_php_cli_alternative
+      changed_when: false
+      check_mode: false
+
+    - name: keep the selected PHP CLI version in manual mode
+      command:
+        argv:
+          - update-alternatives
+          - --set
+          - php
+          - "/usr/bin/php{{ monarc_php_version }}"
+      when: >-
+        'Status: manual' not in _monarc_php_cli_alternative.stdout_lines or
+        ('Value: /usr/bin/php' ~ monarc_php_version) not in _monarc_php_cli_alternative.stdout_lines
+
+- name: find enabled Apache PHP modules
+  find:
+    paths: /etc/apache2/mods-enabled/
+    patterns: "php*.load"
     file_type: link
-  register: _mod_php_conf_path
+  register: _enabled_mod_php_load
   tags: always
 
-- ini_file:
-    path: "/etc/php/{{ _php_version }}/apache2/php.ini"
+- name: disable Apache PHP modules other than the selected version
+  command: "a2dismod {{ item.path | basename | regex_replace('\\.load$', '') }}"
+  loop: "{{ _enabled_mod_php_load.files }}"
+  loop_control:
+    label: "{{ item.path | basename }}"
+  when: (item.path | basename | regex_replace('\\.load$', '')) != 'php' + monarc_php_version
+  register: _disabled_mod_php
+  changed_when: "'disabled' in _disabled_mod_php.stdout"
+  become: true
+  notify: restart apache
+
+- name: enable the selected Apache PHP module
+  command: "a2enmod php{{ monarc_php_version }}"
+  register: _enabled_mod_php
+  changed_when: "'Enabling module' in _enabled_mod_php.stdout"
+  become: true
+  notify: restart apache
+
+- name: configure PHP for Apache
+  ini_file:
+    path: "/etc/php/{{ monarc_php_version }}/apache2/php.ini"
     section: PHP
     option: "{{ item.key }}"
     value: "{{ item.value }}"
   loop: "{{ monarc_php_config | dict2items }}"
-  vars:
-    _php_version: "{{ _mod_php_conf_path.files[0].path | basename | splitext | first | regex_replace('^php', '') }}"
   notify: restart apache
-  become: True
+  become: true
+
+- name: verify the selected PHP 8.4 runtime meets the MONARC minimum patch level
+  command:
+    argv:
+      - "{{ item }}"
+      - -r
+      - "exit(PHP_VERSION_ID >= {{ monarc_php_min_version_id }} && PHP_VERSION_ID < 80500 ? 0 : 1);"
+  changed_when: false
+  loop:
+    - "php{{ monarc_php_version }}"
+    - php

@@ -1,0 +1,7 @@
+---
+- name: Deploy two linked application pairs behind the Apache reverse proxy
+  hosts: monarc_ghcr
+  become: true
+  serial: 1
+  roles:
+    - role: monarc-ghcr-site

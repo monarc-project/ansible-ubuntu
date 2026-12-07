@@ -1,0 +1,79 @@
+---
+- name: Apply the checked Apache proxy configuration before readiness checks
+  ansible.builtin.meta: flush_handlers
+
+- name: Check for an existing managed Scenario deployment
+  ansible.builtin.stat:
+    path: "{{ monarc_scenario_directory }}/compose.yml"
+  register: _scenario_existing
+
+- name: Remove only this role's sidecars when all instances are disabled
+  ansible.builtin.command:
+    argv: [docker, compose, --project-name, "{{ monarc_scenario_project }}", --file, "{{ monarc_scenario_directory }}/compose.yml", down, --remove-orphans]
+  when: monarc_scenario_instances | length == 0 and _scenario_existing.stat.exists
+  changed_when: true
+
+- name: Deploy enabled native Scenario instances
+  when: monarc_scenario_instances | length > 0
+  block:
+    - name: Install Docker when explicitly requested
+      ansible.builtin.include_tasks: "{{ role_path }}/../monarc-ghcr/tasks/docker.yml"
+      when: monarc_scenario_install_docker | bool
+
+    - name: Verify Docker Compose is available
+      ansible.builtin.command: docker compose version --short
+      register: _scenario_compose_version
+      changed_when: false
+
+    - name: Require health-wait support
+      ansible.builtin.assert:
+        that: (_scenario_compose_version.stdout | regex_replace('^v', '')) is version('2.20.0', '>=')
+
+    - name: Pull the selected Scenario UI release
+      ansible.builtin.command:
+        argv: [docker, image, pull, "{{ monarc_scenario_image }}"]
+      register: _scenario_pull
+      changed_when: "'Downloaded newer image' in _scenario_pull.stdout"
+
+    - name: Validate the image's compiled base path
+      ansible.builtin.command:
+        argv: [docker, run, --rm, --network, none, --entrypoint, node, "{{ monarc_scenario_image }}", -e, "if(require('./.next/required-server-files.json').config.basePath!=='/scenario')throw Error('Rebuild with NEXT_PUBLIC_BASE_PATH=/scenario');"]
+      changed_when: false
+
+    - name: Create the private Scenario deployment directory
+      ansible.builtin.file:
+        path: "{{ monarc_scenario_directory }}"
+        state: directory
+        owner: root
+        group: root
+        mode: '0700'
+
+    - name: Render protected per-instance configuration
+      ansible.builtin.template:
+        src: compose.yml.j2
+        dest: "{{ monarc_scenario_directory }}/compose.yml"
+        mode: '0600'
+      no_log: true
+      diff: false
+
+    - name: Validate Compose without printing bridge credentials
+      ansible.builtin.command:
+        argv: [docker, compose, --project-name, "{{ monarc_scenario_project }}", --file, "{{ monarc_scenario_directory }}/compose.yml", config, --quiet]
+      changed_when: false
+      no_log: true
+
+    - name: Start enabled instances and remove disabled instances
+      ansible.builtin.command:
+        argv: [docker, compose, --project-name, "{{ monarc_scenario_project }}", --file, "{{ monarc_scenario_directory }}/compose.yml", up, -d, --remove-orphans, --wait, --wait-timeout, "{{ monarc_scenario_wait_timeout | string }}"]
+      register: _scenario_up
+      changed_when: "'Started' in _scenario_up.stderr or 'Created' in _scenario_up.stderr or 'Recreated' in _scenario_up.stderr or 'Removed' in _scenario_up.stderr"
+
+    - name: Verify each native workspace and its backend readiness
+      ansible.builtin.uri:
+        url: "http://127.0.0.1:{{ instance.port }}/scenario/ready"
+        status_code: 200
+      loop: "{{ monarc_scenario_instances }}"
+      loop_control:
+        loop_var: instance
+        label: "{{ instance.name }}"
+      no_log: true

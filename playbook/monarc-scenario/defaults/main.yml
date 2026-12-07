@@ -1,0 +1,9 @@
+---
+# Optional sidecars for a native PHP installation. No Node upgrade is required on the host.
+monarc_scenario_instances: []
+monarc_scenario_image: ''
+monarc_scenario_install_docker: false
+monarc_scenario_directory: /opt/monarc-scenario-fo
+monarc_scenario_project: monarc-scenario-fo
+monarc_scenario_wait_timeout: 300
+monarc_scenario_phase: deploy

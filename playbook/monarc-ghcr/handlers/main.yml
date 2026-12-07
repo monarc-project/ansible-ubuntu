@@ -1,0 +1,9 @@
+---
+- name: Check MONARC Apache configuration
+  ansible.builtin.command: apache2ctl configtest
+  changed_when: false
+
+- name: Reload MONARC Apache configuration
+  ansible.builtin.systemd_service:
+    name: apache2
+    state: reloaded

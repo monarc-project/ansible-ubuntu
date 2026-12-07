@@ -1,5 +1,17 @@
 <VirtualHost *:80>
     ServerName {{ item.value.name }}{{ '.' + env_prefix if env_prefix else '' }}.{{ publicHost }}
+{% if item.value.scenario_enabled | default(false) | bool %}
+    ServerAlias {{ item.value.scenario_public_origin | urlsplit('hostname') }}
+    ProxyRequests Off
+    ProxyPreserveHost On
+    ProxyAddHeaders On
+    <LocationMatch "^/scenario(?:/|$)">
+        RequestHeader set X-Forwarded-Proto "https"
+        RequestHeader unset X-Forwarded-Host
+    </LocationMatch>
+    ProxyPassMatch "^(/scenario(?:/.*)?)$" "http://127.0.0.1:{{ item.value.scenario_ui_port | int }}$1" connectiontimeout=5 timeout=60
+    ProxyPassReverse /scenario/ http://127.0.0.1:{{ item.value.scenario_ui_port | int }}/scenario/
+{% endif %}
     DocumentRoot {{ www_directory | default('/var/lib/monarc/fo/')}}/public
 
     RewriteEngine On

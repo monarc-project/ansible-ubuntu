@@ -1,0 +1,10 @@
+[Unit]
+Description=Check MONARC certificates twice daily
+
+[Timer]
+OnCalendar={{ monarc_site_renew_calendar }}
+RandomizedDelaySec=1h
+Persistent=true
+
+[Install]
+WantedBy=timers.target
