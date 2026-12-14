@@ -351,6 +351,39 @@ the account with Let's Encrypt.
 Installation of Postfix on the BO and the FO is **not done** by Ansible. You
 have to do it manually.
 
+The native roles use the local Postfix relay on `localhost:25`. They do not
+generate a `smtpOptions` section: `emailFrom` configures the sender address,
+not an SMTP server. MONARC submits mail to this local relay using plain SMTP;
+Postfix separately manages TLS and authentication for its onward delivery.
+
+The native FO configuration is `/var/www/<client-name>/local.php`, selected by
+the Apache vhost's `APP_CONF_DIR`. FO installation and update roles regenerate
+that file from their `client_config.php.j2` templates. Configure an external
+SMTP server through `smtpOptions` in the managed template if local Postfix is
+not used; an edit to the generated file alone will be overwritten by Ansible.
+
+For example, the application supports this SMTP configuration:
+
+```php
+'smtpOptions' => [
+    'host' => 'smtp.example.org',
+    'port' => 587,
+    'connection_class' => 'login',
+    'connection_config' => [
+        'username' => 'monarc@example.org',
+        'password' => 'REPLACE_WITH_VAULT_MANAGED_PASSWORD',
+        'ssl' => 'tls',
+    ],
+],
+```
+
+With explicit SMTP settings, Symfony Mailer negotiates STARTTLS when the server
+advertises it and verifies its certificate. Use the certificate's hostname and
+a trusted certificate chain. A Postfix log ending immediately after `STARTTLS`
+means the message has not reached the queue; check the PHP transport exception
+for the TLS error. An empty `ssl` setting does not disable Symfony 6.4's
+automatic STARTTLS.
+
 ## Issues
 
 For security issues please contact us to
