@@ -219,3 +219,6 @@
   loop:
     - "php{{ monarc_php_version }}"
     - php
+
+# Run the Apache restart now, so a later failure in the play cannot skip it.
+- meta: flush_handlers
