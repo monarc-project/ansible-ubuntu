@@ -99,6 +99,7 @@ class GhcrDeploymentTest(unittest.TestCase):
         data = json.loads(self.compose('--profile', 'initialize', 'config', '--format', 'json').stdout)
         services = data['services']
         self.assertNotIn('ports', services['db'])
+        self.assertEqual(['--innodb-buffer-pool-size=512M'], services['db']['command'])
         for office in ['bo', 'fo']:
             service = services[office]
             self.assertEqual('127.0.0.1', service['ports'][0]['host_ip'])
@@ -113,6 +114,39 @@ class GhcrDeploymentTest(unittest.TestCase):
     def test_second_render_is_unchanged(self):
         self.assertIn('changed=0', self.render().stdout)
 
+    def test_buffer_pool_override_changes_only_database_and_deployment_fingerprint(self):
+        target = self.directory / 'buffer-pool-compose.yml'
+        tasks = [
+            {'ansible.builtin.include_role': {'name': 'monarc-ghcr', 'tasks_from': 'fingerprint'},
+             'vars': {'monarc_ghcr_db_buffer_pool_size': '512M'}},
+            {'ansible.builtin.set_fact': {'_default_fingerprint': '{{ _monarc_desired_fingerprint }}'},
+             'no_log': True},
+            {'ansible.builtin.include_role': {'name': 'monarc-ghcr', 'tasks_from': 'fingerprint'},
+             'vars': {'monarc_ghcr_db_buffer_pool_size': '1G'}},
+            {'ansible.builtin.assert': {
+                'that': '_default_fingerprint != _monarc_desired_fingerprint'}},
+            {'ansible.builtin.template': {'src': str(ROLE / 'templates/compose.yml.j2'),
+                'dest': str(target), 'mode': '0600'},
+             'vars': {'monarc_ghcr_db_buffer_pool_size': '1G'}},
+        ]
+        play = [{'hosts': 'localhost', 'connection': 'local', 'gather_facts': False,
+                 'vars_files': [str(ROLE / 'defaults/main.yml')],
+                 'vars': self.values, 'tasks': tasks}]
+        path = self.directory / 'buffer-pool-render.json'
+        path.write_text(json.dumps(play))
+        command('ansible-playbook', '-i', 'localhost,', str(path),
+                '-e', json.dumps(self.values), env=self.environment)
+        original = json.loads(self.compose('--profile', 'initialize', 'config', '--format', 'json').stdout)
+        arguments = ['docker', 'compose', '--project-name', self.values['monarc_ghcr_project'],
+                     '--project-directory', str(self.directory), '-f', str(target)]
+        if hasattr(self, 'platform'):
+            arguments.extend(['-f', str(self.platform)])
+        updated = json.loads(command(*arguments, '--profile', 'initialize',
+                                     'config', '--format', 'json').stdout)
+        self.assertEqual(['--innodb-buffer-pool-size=1G'], updated['services']['db']['command'])
+        updated['services']['db']['command'] = original['services']['db']['command']
+        self.assertEqual(original, updated)
+
     def test_php_configuration_and_bootstrap_syntax(self):
         for path in [self.directory / 'config/bo.local.php', self.directory / 'config/fo.local.php',
                      ROLE / 'files/initialize.php']:
@@ -126,6 +160,10 @@ class GhcrDeploymentTest(unittest.TestCase):
                   'ansible_facts': {'distribution': 'Ubuntu', 'distribution_version': '26.04',
                                     'architecture': 'x86_64'}}
         for overrides, valid in [({}, True), ({'monarc_ghcr_fo_image': 'ghcr.io/monarc-project/monarcappfo:latest'}, False),
+                                  ({'monarc_ghcr_db_buffer_pool_size': '1G'}, True),
+                                  ({'monarc_ghcr_db_buffer_pool_size': '0M'}, False),
+                                  ({'monarc_ghcr_db_buffer_pool_size': '512M --skip-grant-tables'}, False),
+                                  ({'monarc_ghcr_db_buffer_pool_size': 512}, False),
                                   ({'monarc_ghcr_common_database': 'bad;DROP DATABASE x'}, False),
                                   ({'monarc_ghcr_fo_admin_password': 'admin'}, False),
                                   ({'monarc_ghcr_db_admin_password': 'a' * 32 + '\n'}, False),
@@ -139,6 +177,40 @@ class GhcrDeploymentTest(unittest.TestCase):
             result = command('ansible-playbook', '-i', 'localhost,', str(path), '-e', json.dumps({**values, **overrides}),
                              env=self.environment, check=False)
             self.assertEqual(valid, result.returncode == 0, result.stdout + result.stderr)
+
+    @unittest.skipUnless(os.environ.get('MONARC_GHCR_RUNTIME_TEST') == '1', 'Set MONARC_GHCR_RUNTIME_TEST=1 for Docker tests')
+    def test_database_buffer_pool_persists_through_recreation_and_size_changes(self):
+        variable = 'monarc_ghcr_db_buffer_pool_size'
+        original = self.values.get(variable)
+
+        def sql(statement):
+            return self.compose('exec', '-T', 'db', 'sh', '-ec',
+                'export MYSQL_PWD="$(cat /run/secrets/db_admin_password)"; '
+                'exec mariadb -uroot --batch --skip-column-names -e "$1"',
+                'buffer-pool-test', statement).stdout.strip()
+
+        try:
+            self.compose('up', '-d', '--wait', '--wait-timeout', '180', 'db')
+            self.assertEqual('536870912', sql('SELECT @@global.innodb_buffer_pool_size'))
+            sql('CREATE DATABASE buffer_pool_test; '
+                'CREATE TABLE buffer_pool_test.marker (id INT PRIMARY KEY); '
+                'INSERT INTO buffer_pool_test.marker VALUES (42)')
+            self.compose('up', '-d', '--force-recreate', '--wait', '--wait-timeout', '180', 'db')
+            self.assertEqual('536870912', sql('SELECT @@global.innodb_buffer_pool_size'))
+            self.assertEqual('42', sql('SELECT id FROM buffer_pool_test.marker'))
+
+            self.values[variable] = '256M'
+            self.render()
+            self.compose('up', '-d', '--wait', '--wait-timeout', '180', 'db')
+            self.assertEqual('268435456', sql('SELECT @@global.innodb_buffer_pool_size'))
+            self.assertEqual('42', sql('SELECT id FROM buffer_pool_test.marker'))
+        finally:
+            self.compose('--profile', 'initialize', 'down', '--volumes', check=False)
+            if original is None:
+                self.values.pop(variable, None)
+            else:
+                self.values[variable] = original
+            self.render()
 
     @unittest.skipUnless(os.environ.get('MONARC_GHCR_RUNTIME_TEST') == '1', 'Set MONARC_GHCR_RUNTIME_TEST=1 for Docker tests')
     def test_apache_https_configuration(self):

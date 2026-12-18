@@ -15,6 +15,7 @@ monarc_site_https_proxy: ''
 monarc_site_pairs:
   - name: site-a
     domain: site-a.example.com
+    db_buffer_pool_size: 512M
     fo_image: ghcr.io/monarc-project/monarcappfo@sha256:REPLACE_WITH_APPROVED_DIGEST
     bo_image: ghcr.io/monarc-project/monarcappbo@sha256:REPLACE_WITH_APPROVED_DIGEST
     # Optional on x86-64 hosts; requires the three matching Vault entries.
@@ -33,6 +34,7 @@ monarc_site_pairs:
     smtp_username: monarc@example.org
   - name: site-b
     domain: site-b.example.com
+    db_buffer_pool_size: 512M
     fo_image: ghcr.io/monarc-project/monarcappfo@sha256:REPLACE_WITH_APPROVED_DIGEST
     bo_image: ghcr.io/monarc-project/monarcappbo@sha256:REPLACE_WITH_APPROVED_DIGEST
     initialization_mode: restore

@@ -45,6 +45,8 @@ class SiteDeploymentTest(unittest.TestCase):
                 'monarc_ghcr_fo_user': name.replace('-', '_') + '_fo',
                 'monarc_ghcr_bo_user': name.replace('-', '_') + '_bo',
             }
+            if name == 'site-b':
+                values['monarc_ghcr_db_buffer_pool_size'] = '256M'
             for office in ['fo', 'bo']:
                 for leaf in ['data', 'captcha']:
                     Path(values['monarc_ghcr_data_directory'] + '-' + office, leaf).mkdir(parents=True)
@@ -98,6 +100,9 @@ class SiteDeploymentTest(unittest.TestCase):
     def test_split_compose_uses_private_databases_unique_aliases_and_bind_mounts(self):
         for pair in self.pairs:
             config = json.loads(self.compose(pair, '--profile', 'initialize', 'config', '--format', 'json').stdout)
+            expected_size = pair['values'].get('monarc_ghcr_db_buffer_pool_size', '512M')
+            self.assertEqual(['--innodb-buffer-pool-size=' + expected_size],
+                             config['services']['db']['command'])
             self.assertNotIn('ports', config['services']['db'])
             self.assertNotIn('proxy', config['services']['db'].get('networks', {}))
             for office in ['fo', 'bo']:
@@ -130,6 +135,8 @@ class SiteDeploymentTest(unittest.TestCase):
         existing_credentials = {pair['name']: credentials[original['name']]
                                 for pair, original in zip(existing_pairs, pairs)}
         for overrides, valid in [({}, True),
+                                 ({'monarc_site_pairs': [{**pairs[0], 'db_buffer_pool_size': '1G'}, pairs[1]]}, True),
+                                 ({'monarc_site_pairs': [pairs[0], {**pairs[1], 'db_buffer_pool_size': 'invalid'}]}, False),
                                  ({'monarc_site_pairs': existing_pairs,
                                    'monarc_site_secrets': existing_credentials}, True),
                                  ({'monarc_site_phase': 'destroy'}, False),

@@ -184,3 +184,31 @@ seed users or rerun initialization. Later image changes back up each pair under
 `/var/backups/monarc/{site-a,site-b}` before migrations. Keep backups off-host
 as well. Database downgrades require restoring the matching backup, not merely
 selecting an older application image.
+
+## Set the database buffer pool for each pair
+
+Each pair's MariaDB container starts with a **512 MiB InnoDB buffer pool** by
+default. Set `db_buffer_pool_size: 512M` on an existing pair in
+`secrets/ghcr/site-vars.yml` to make the value explicit. A pair can override it
+independently, for example with `1G`. MariaDB's `M` suffix means MiB.
+Two pairs at `512M` use 1 GiB for buffer pools, in addition to other database and
+application memory. This does not impose a container memory limit.
+
+No application or database image rebuild is needed. Rerun the deploy command
+above with `monarc_site_phase=deploy`; the changed configuration follows the
+existing backup process and recreates the affected database container while its
+FO/BO applications are stopped. Keep existing pair names, domains, credentials
+and image digests. Do not edit the generated Compose files directly.
+
+After deployment, run from each pair's directory, such as
+`/var/lib/monarc/formation` or `/var/lib/monarc/stage`:
+
+```bash
+sudo docker compose -f compose.yml exec -T db sh -ec '
+  export MYSQL_PWD="$(cat /run/secrets/db_admin_password)"
+  exec mariadb -uroot -e "SELECT @@global.innodb_buffer_pool_size AS buffer_pool_bytes;"
+'
+```
+
+The value should be `536870912` for `512M`. The startup setting survives database
+container restarts and recreation, unlike a temporary `SET GLOBAL` change.

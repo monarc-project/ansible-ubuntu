@@ -24,6 +24,7 @@ services:
 {% if 'bo' in (selected_offices | default(['bo', 'fo'])) %}
   db:
     image: {{ monarc_ghcr_database_image | to_json }}
+    command: ["--innodb-buffer-pool-size={{ monarc_ghcr_db_buffer_pool_size }}"]
     restart: unless-stopped
     environment:
       MARIADB_ROOT_PASSWORD_FILE: /run/secrets/db_admin_password

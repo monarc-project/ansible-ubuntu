@@ -160,6 +160,24 @@ sudo docker compose --project-directory /opt/monarc-ansible \
 ```
 
 Change the pinned image references in your variables and rerun the playbook.
+The MariaDB InnoDB buffer pool defaults to **512 MiB per pair**. Override it with
+`monarc_ghcr_db_buffer_pool_size: 512M` (or, for example, `1G`) in your variables.
+This is a database startup option, not a Docker memory limit or an application
+image setting; no image rebuild is required. Budget for both databases and the
+other containers when choosing sizes on a shared host.
+Changing this setting follows the same backup and deployment process as an image
+change and recreates the database container while the applications are stopped.
+The selected size survives container restarts and recreation. Verify it afterwards:
+
+```bash
+sudo docker compose exec -T db sh -ec '
+  export MYSQL_PWD="$(cat /run/secrets/db_admin_password)"
+  exec mariadb -uroot -e "SELECT @@global.innodb_buffer_pool_size AS buffer_pool_bytes;"
+'
+```
+
+The default reports `536870912`. Run this from the deployed Compose directory.
+
 Configuration/image changes stop only this pair, back up the old database,
 application data, configuration, scripts and secrets to
 `/opt/monarc-ansible/backups/<timestamp>/`, then run BO/FO migrations before
