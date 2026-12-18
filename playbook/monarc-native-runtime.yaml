@@ -1,0 +1,10 @@
+---
+- name: Upgrade the native MONARC runtime without redeploying applications
+  hosts: master:dev
+  become: true
+  serial: 1
+  any_errors_fatal: true
+  vars:
+    monarc_php_min_version_id: 80429
+  roles:
+    - role: monarcco
