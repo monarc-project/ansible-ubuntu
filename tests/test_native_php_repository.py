@@ -61,6 +61,15 @@ with open(os.environ['MONARC_REPOSITORY_TEST_RESULT'], 'a') as log:
     log.write(json.dumps(result) + '\\n')
 module.exit_json(changed=False)
 ''')
+                (library / 'apt.py').write_text('''from ansible.module_utils.basic import AnsibleModule
+import json, os
+module = AnsibleModule(argument_spec={'deb': {'type': 'str'}, 'state': {'type': 'str'}})
+result = dict(module.params)
+result.update({key: os.environ.get(key) for key in ['http_proxy', 'https_proxy', 'no_proxy']})
+with open(os.environ['MONARC_REPOSITORY_TEST_RESULT'], 'a') as log:
+    log.write(json.dumps(result) + '\\n')
+module.exit_json(changed=False)
+''')
                 environment = {**os.environ, 'ANSIBLE_LOCAL_TEMP': str(directory / 'local'),
                                'ANSIBLE_LIBRARY': str(library),
                                'MONARC_REPOSITORY_TEST_RESULT': str(result_file),
@@ -75,6 +84,10 @@ module.exit_json(changed=False)
                                                                  'HTTPS_PROXY': proxy_url}}, True, True),
                     ('custom repository', {'monarc_php_apt_repository': 'deb https://mirror.example.test/php jammy main',
                                           'http_proxy': proxy_url, 'https_proxy': proxy_url}, True, False),
+                    ('maintainer repository', {'monarc_php_apt_repository':
+                        'deb [signed-by=/usr/share/keyrings/debsuryorg-archive-keyring.gpg] '
+                        'https://packages.sury.org/php/ jammy main',
+                        'http_proxy': proxy_url, 'https_proxy': proxy_url}, True, False),
                     ('repository disabled', {'monarc_php_apt_repository': ''}, False, False),
                     ('other OS', {'ansible_distribution': 'Debian'}, False, False),
                 ]:
@@ -140,7 +153,15 @@ module.exit_json(changed=False)
                                 self.assertEqual(8, len(calls[:-1]))
                                 self.assertTrue(all(call['state'] == 'absent' and not call['update_cache'] for call in calls[:-1]))
                             else:
-                                self.assertEqual(1, len(calls))
+                                if label == 'maintainer repository':
+                                    self.assertEqual(2, len(calls))
+                                    self.assertEqual('https://packages.sury.org/debsuryorg-archive-keyring.deb',
+                                                     calls[0]['deb'])
+                                    self.assertEqual('present', calls[0]['state'])
+                                    self.assertEqual(proxy_url, calls[0]['https_proxy'])
+                                    self.assertEqual(proxy_url, calls[0]['http_proxy'])
+                                else:
+                                    self.assertEqual(1, len(calls))
                                 self.assertIsNone(result['filename'])
         finally:
             server.shutdown()

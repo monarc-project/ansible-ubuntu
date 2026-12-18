@@ -18,6 +18,14 @@
          ~ ansible_distribution_release ~ ' main'
          if monarc_php_apt_repository == 'ppa:ondrej/php' else monarc_php_apt_repository }}
   block:
+    # The maintainer's current Ubuntu repository uses its packaged archive key.
+    # Keep this opt-in so existing PPA/custom-repository inventories still work.
+    - name: install the packages.sury.org archive keyring
+      apt:
+        deb: https://packages.sury.org/debsuryorg-archive-keyring.deb
+        state: present
+      when: "'signed-by=/usr/share/keyrings/debsuryorg-archive-keyring.gpg' in _monarc_php_repository"
+
     - name: prepare the scoped PHP PPA signing key
       when: "'signed-by=/etc/apt/keyrings/ondrej-php.asc' in _monarc_php_repository"
       block:
@@ -214,7 +222,9 @@
     argv:
       - "{{ item }}"
       - -r
-      - "exit(PHP_VERSION_ID >= {{ monarc_php_min_version_id }} && PHP_VERSION_ID < 80500 ? 0 : 1);"
+      - >-
+        echo 'Detected PHP ', PHP_VERSION, ' (', PHP_BINARY, ')', PHP_EOL;
+        exit(PHP_VERSION_ID >= {{ monarc_php_min_version_id }} && PHP_VERSION_ID < 80500 ? 0 : 1);
   changed_when: false
   loop:
     - "php{{ monarc_php_version }}"

@@ -103,6 +103,31 @@ CMD ["sleep", "infinity"]
         repeat = self.run_role()
         self.assertRegex(repeat.stdout, r'changed=0\b')
 
+    def test_maintainer_repository_installs_fixed_php_on_jammy(self):
+        tasks = yaml.safe_load((ROOT / 'playbook/monarcco/tasks/main.yaml').read_text())
+        repository = next(task for task in tasks if task.get('name') == 'configure the PHP package repository')
+        play = json.loads(self.play.read_text())
+        play[0]['tasks'].insert(0, repository)
+        self.play.write_text(json.dumps(play))
+        values = {'ansible_become': False, 'ansible_distribution': 'Ubuntu',
+            'ansible_distribution_release': 'jammy', 'monarc_php_min_version_id': 80429,
+            'monarc_php_apt_repository':
+                'deb [signed-by=/usr/share/keyrings/debsuryorg-archive-keyring.gpg] '
+                'https://packages.sury.org/php/ jammy main'}
+        command('ansible-playbook', '-i', str(self.inventory), str(self.play),
+            '-e', json.dumps(values), env={**os.environ, 'ANSIBLE_LOCAL_TEMP': str(self.directory / 'local')})
+        self.assert_selected_runtime()
+        self.assertGreaterEqual(int(self.exec('php', '-r', 'echo PHP_VERSION_ID;').stdout), 80429)
+        self.exec('apache2ctl', 'configtest')
+        self.exec('sh', '-ec', 'printf "%s" "<?php echo PHP_VERSION, chr(32), PHP_SAPI;" '
+                  '> /var/www/html/php-runtime-check.php; apache2ctl -k start')
+        response = self.exec('python3', '-c',
+            'import urllib.request; print(urllib.request.urlopen('
+            '"http://127.0.0.1/php-runtime-check.php").read().decode())').stdout.strip()
+        version, sapi = response.split()
+        self.assertEqual(self.exec('php', '-r', 'echo PHP_VERSION;').stdout.strip(), version)
+        self.assertEqual('apache2handler', sapi)
+
     def test_already_installed_php85_is_retained_while_cli_selects_php84(self):
         self.exec('env', 'DEBIAN_FRONTEND=noninteractive', 'apt-get', '-y', '--no-install-recommends',
                   'install', *self.php_packages)
